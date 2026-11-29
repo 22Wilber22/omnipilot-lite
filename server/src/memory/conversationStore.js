@@ -17,6 +17,8 @@ export const messageSchema = z.object({
   retried: z.boolean().optional(),
   retrySourceMessageId: z.string().optional(),
   actions: z.array(z.enum(['prepare-plan', 'convert-to-task', 'select-project'])).optional(),
+  plan: z.unknown().optional(),
+  provider: z.enum(['claude', 'antigravity', 'codex', 'local']).optional(),
 });
 
 export const pendingActionSchema = z.object({
@@ -173,7 +175,7 @@ export function createConversationStore(baseDir) {
 
     async appendMessage(id, {
       role, type = 'chat', text, runId,
-      errorCause, retryable, retried, retrySourceMessageId, actions,
+      errorCause, retryable, retried, retrySourceMessageId, actions, plan, provider,
     }) {
       const conv = await this.get(id);
       if (!conv) return null;
@@ -190,6 +192,8 @@ export function createConversationStore(baseDir) {
         ...(retried !== undefined ? { retried } : {}),
         ...(retrySourceMessageId ? { retrySourceMessageId } : {}),
         ...(Array.isArray(actions) && actions.length ? { actions } : {}),
+        ...(plan ? { plan } : {}),
+        ...(provider ? { provider } : {}),
       });
       conv.messages.push(msg);
       if (role === 'user' && conv.title === 'Nueva tarea') {

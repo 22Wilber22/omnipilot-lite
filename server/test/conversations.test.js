@@ -162,7 +162,9 @@ describe('Sprint 4 — Conversaciones locales y clasificación determinista', ()
     }
     expect(codexCalled).toBe(true);
     let finalRun;
-    for (let i = 0; i < 60; i += 1) {
+    // Espera por condición con plazo de 20 s (no un número fijo de vueltas, que falla bajo carga).
+    const deadline = Date.now() + 20000;
+    while (Date.now() < deadline) {
       finalRun = await (await fetch(`${baseUrl}/api/runs/${body.run.id}`, {
         headers: { 'X-Omni-Token': token },
       })).json();

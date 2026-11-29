@@ -1,4 +1,7 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+
+// Estas pruebas ejecutan `npm ci` real en la copia temporal: necesitan más que el límite por defecto.
+vi.setConfig({ testTimeout: 60000 });
 import { mkdtemp, rm, mkdir, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

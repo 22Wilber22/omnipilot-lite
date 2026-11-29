@@ -52,7 +52,7 @@ export default function App() {
   const [showProjectPicker, setShowProjectPicker] = useState(false);
   const [targetScope, setTargetScope] = useState('');
   const [savedProjectConfig, setSavedProjectConfig] = useState(null);
-  const [chatSettings, setChatSettings] = useState({ chatProvider: 'auto', chatModel: null, chatStyle: 'fast' });
+  const [chatSettings, setChatSettings] = useState({ chatProvider: 'auto', chatModel: null, chatStyle: 'fast', tokenLevel: 'low' });
   const [availableModels, setAvailableModels] = useState({ antigravity: [] });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -344,7 +344,7 @@ export default function App() {
     }
   }
 
-  async function handleConvertToTask(sourceMessageId) {
+  async function handleConvertToTask(sourceMessageId, editedPlan = null) {
     if (!activeConvId) return;
     setShowProjectPicker(true);
     if (sourceType === 'local-project' && (!inspectedProject || !acceptanceScript)) {
@@ -364,7 +364,13 @@ export default function App() {
       const activeSkillIds = skills.filter(s => s.status === 'active').map(s => s.id);
       const res = await apiRequest(token, `/api/conversations/${activeConvId}/convert-to-task`, {
         method: 'POST',
-        body: { sourceMessageId, mode: sourceType === 'local-project' ? 'codex' : mode, budgets, activeSkills: activeSkillIds },
+        body: {
+          sourceMessageId,
+          mode: sourceType === 'local-project' ? 'codex' : mode,
+          budgets,
+          activeSkills: activeSkillIds,
+          ...(editedPlan ? { plan: editedPlan } : {}),
+        },
       });
       setMessages(res.conversation.messages ?? []);
       if (res.run) {
@@ -527,6 +533,7 @@ export default function App() {
           connected={Boolean(diagnostics)}
           diagnostics={diagnostics}
           mode={mode}
+          chatSettings={chatSettings}
           composerText={composerText}
           setComposerText={setComposerText}
           messages={messages}
@@ -569,6 +576,7 @@ export default function App() {
           <ActiveTeamPanel
             diagnostics={diagnostics}
             runUsage={run?.usage}
+            events={events}
             activeAgent={activeAgent}
             chatSettings={chatSettings}
             savedProjectConfig={savedProjectConfig}

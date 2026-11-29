@@ -22,9 +22,10 @@ const DEFAULT_PROVIDERS = Object.freeze({
 });
 
 export const settingsSchema = z.object({
-  chatProvider: z.enum(['auto', 'antigravity', 'codex']).default('auto'),
+  chatProvider: z.enum(['auto', 'antigravity', 'codex', 'claude']).default('auto'),
   chatModel: z.string().max(120).nullable().default(null),
   chatStyle: z.enum(['fast', 'detailed']).default('fast'),
+  tokenLevel: z.enum(['low', 'medium', 'high']).default('low'),
   providers: z.object({
     codex: providerSettingsSchema.default({ ...DEFAULT_PROVIDERS.codex }),
     antigravity: providerSettingsSchema.default({ ...DEFAULT_PROVIDERS.antigravity }),
@@ -37,9 +38,10 @@ export const settingsSchema = z.object({
 }).strict();
 
 const settingsPatchSchema = z.object({
-  chatProvider: z.enum(['auto', 'antigravity', 'codex']).optional(),
+  chatProvider: z.enum(['auto', 'antigravity', 'codex', 'claude']).optional(),
   chatModel: z.string().max(120).nullable().optional(),
   chatStyle: z.enum(['fast', 'detailed']).optional(),
+  tokenLevel: z.enum(['low', 'medium', 'high']).optional(),
   providers: z.object({
     codex: providerPatchSchema.optional(),
     antigravity: providerPatchSchema.optional(),
@@ -51,6 +53,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   chatProvider: 'auto',
   chatModel: null,
   chatStyle: 'fast',
+  tokenLevel: 'low',
   providers: {
     codex: { ...DEFAULT_PROVIDERS.codex },
     antigravity: { ...DEFAULT_PROVIDERS.antigravity },

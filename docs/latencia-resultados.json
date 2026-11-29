@@ -1,0 +1,224 @@
+{
+  "antigravity": {
+    "samples": [
+      {
+        "run": 1,
+        "ok": true,
+        "hasPlan": true,
+        "error": null,
+        "arranqueMs": 900.7,
+        "promptMs": 0.265,
+        "respuestaMs": 16110.7,
+        "parseoMs": 2.241,
+        "totalMs": 17013.9
+      },
+      {
+        "run": 2,
+        "ok": true,
+        "hasPlan": true,
+        "error": null,
+        "arranqueMs": 216.5,
+        "promptMs": 0.037,
+        "respuestaMs": 11874.2,
+        "parseoMs": 0.631,
+        "totalMs": 12091.4
+      },
+      {
+        "run": 3,
+        "ok": true,
+        "hasPlan": true,
+        "error": null,
+        "arranqueMs": 272.2,
+        "promptMs": 0.044,
+        "respuestaMs": 11421,
+        "parseoMs": 0.319,
+        "totalMs": 11693.5
+      },
+      {
+        "run": 4,
+        "ok": true,
+        "hasPlan": true,
+        "error": null,
+        "arranqueMs": 207.5,
+        "promptMs": 0.039,
+        "respuestaMs": 14194.4,
+        "parseoMs": 0.43,
+        "totalMs": 14402.3
+      },
+      {
+        "run": 5,
+        "ok": true,
+        "hasPlan": true,
+        "error": null,
+        "arranqueMs": 211.8,
+        "promptMs": 0.042,
+        "respuestaMs": 13536.9,
+        "parseoMs": 0.622,
+        "totalMs": 13749.4
+      }
+    ],
+    "okCount": 5,
+    "p50": {
+      "arranqueMs": 216.5,
+      "promptMs": 0.042,
+      "respuestaMs": 13536.9,
+      "parseoMs": 0.622,
+      "totalMs": 13749.4
+    },
+    "p90": {
+      "arranqueMs": 900.7,
+      "promptMs": 0.265,
+      "respuestaMs": 16110.7,
+      "parseoMs": 2.241,
+      "totalMs": 17013.9
+    }
+  },
+  "codex": {
+    "samples": [
+      {
+        "run": 1,
+        "ok": true,
+        "hasPlan": true,
+        "error": null,
+        "arranqueMs": 36,
+        "promptMs": 0.036,
+        "respuestaMs": 13223.1,
+        "parseoMs": 0.26,
+        "totalMs": 13259.4
+      },
+      {
+        "run": 2,
+        "ok": true,
+        "hasPlan": true,
+        "error": null,
+        "arranqueMs": 35.9,
+        "promptMs": 0.039,
+        "respuestaMs": 12593.1,
+        "parseoMs": 0.257,
+        "totalMs": 12629.2
+      },
+      {
+        "run": 3,
+        "ok": true,
+        "hasPlan": true,
+        "error": null,
+        "arranqueMs": 35.4,
+        "promptMs": 0.034,
+        "respuestaMs": 15904.3,
+        "parseoMs": 0.237,
+        "totalMs": 15940
+      },
+      {
+        "run": 4,
+        "ok": true,
+        "hasPlan": true,
+        "error": null,
+        "arranqueMs": 34.9,
+        "promptMs": 0.049,
+        "respuestaMs": 11986.6,
+        "parseoMs": 0.38,
+        "totalMs": 12021.9
+      },
+      {
+        "run": 5,
+        "ok": true,
+        "hasPlan": true,
+        "error": null,
+        "arranqueMs": 36,
+        "promptMs": 0.052,
+        "respuestaMs": 13146,
+        "parseoMs": 0.212,
+        "totalMs": 13182.2
+      }
+    ],
+    "okCount": 5,
+    "p50": {
+      "arranqueMs": 35.9,
+      "promptMs": 0.039,
+      "respuestaMs": 13146,
+      "parseoMs": 0.257,
+      "totalMs": 13182.2
+    },
+    "p90": {
+      "arranqueMs": 36,
+      "promptMs": 0.052,
+      "respuestaMs": 15904.3,
+      "parseoMs": 0.38,
+      "totalMs": 15940
+    }
+  },
+  "claude": {
+    "samples": [
+      {
+        "run": 1,
+        "ok": true,
+        "hasPlan": true,
+        "error": null,
+        "arranqueMs": 63.2,
+        "promptMs": 0.178,
+        "respuestaMs": 8204.2,
+        "parseoMs": 0.221,
+        "totalMs": 8267.8
+      },
+      {
+        "run": 2,
+        "ok": true,
+        "hasPlan": true,
+        "error": null,
+        "arranqueMs": 59.7,
+        "promptMs": 0.034,
+        "respuestaMs": 7851.2,
+        "parseoMs": 0.199,
+        "totalMs": 7911.1
+      },
+      {
+        "run": 3,
+        "ok": true,
+        "hasPlan": true,
+        "error": null,
+        "arranqueMs": 42.6,
+        "promptMs": 0.031,
+        "respuestaMs": 8598.2,
+        "parseoMs": 0.21,
+        "totalMs": 8641.1
+      },
+      {
+        "run": 4,
+        "ok": true,
+        "hasPlan": true,
+        "error": null,
+        "arranqueMs": 42.2,
+        "promptMs": 0.032,
+        "respuestaMs": 9177,
+        "parseoMs": 0.272,
+        "totalMs": 9219.5
+      },
+      {
+        "run": 5,
+        "ok": true,
+        "hasPlan": true,
+        "error": null,
+        "arranqueMs": 68.5,
+        "promptMs": 0.044,
+        "respuestaMs": 8792.2,
+        "parseoMs": 1.076,
+        "totalMs": 8861.8
+      }
+    ],
+    "okCount": 5,
+    "p50": {
+      "arranqueMs": 59.7,
+      "promptMs": 0.034,
+      "respuestaMs": 8598.2,
+      "parseoMs": 0.221,
+      "totalMs": 8641.1
+    },
+    "p90": {
+      "arranqueMs": 68.5,
+      "promptMs": 0.178,
+      "respuestaMs": 9177,
+      "parseoMs": 1.076,
+      "totalMs": 9219.5
+    }
+  }
+}

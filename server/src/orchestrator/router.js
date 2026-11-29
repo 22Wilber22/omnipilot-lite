@@ -7,11 +7,23 @@ export const AGENT_REGISTRY = Object.freeze({
     capabilities: Object.freeze(['code-write', 'code-read', 'fix']),
     allowedPermissions: Object.freeze(['workspace-write', 'read-only']),
   }),
+  'codex-2': Object.freeze({
+    id: 'codex-2',
+    provider: 'Codex (cuenta 2)',
+    capabilities: Object.freeze(['code-write', 'code-read', 'fix']),
+    allowedPermissions: Object.freeze(['workspace-write', 'read-only']),
+  }),
   antigravity: Object.freeze({
     id: 'antigravity',
     provider: 'Antigravity',
     capabilities: Object.freeze(['plan', 'review', 'chat', 'code-write', 'fix']),
     allowedPermissions: Object.freeze(['read-only', 'accept-edits']),
+  }),
+  claude: Object.freeze({
+    id: 'claude',
+    provider: 'Claude',
+    capabilities: Object.freeze(['plan', 'review', 'chat', 'code-write', 'fix']),
+    allowedPermissions: Object.freeze(['read-only', 'workspace-write']),
   }),
   'local-verifier': Object.freeze({
     id: 'local-verifier',

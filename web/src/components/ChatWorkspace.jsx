@@ -6,6 +6,16 @@ import { ChatMessage, StatusBadge } from './UiPrimitives.jsx';
 import TooltipInfo from './TooltipInfo.jsx';
 import ChatComposer from './ChatComposer.jsx';
 import OddDelegationCard from './OddDelegationCard.jsx';
+import PlanCard from './PlanCard.jsx';
+import {
+  buildActivityMessages,
+  formatProviderTokens,
+  formatTokenLevel,
+  getAcceptanceLabel,
+  getLatestSseUsage,
+  getRunStatusLabel,
+  getStepDisplayStatus,
+} from '../utils/runStatus.js';
 
 function formatDuration(startedAt, completedAt) {
   if (!startedAt || !completedAt) return '—';
@@ -13,31 +23,29 @@ function formatDuration(startedAt, completedAt) {
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`;
 }
 
-function buildActivityMessages(events) {
-  const list = [];
+function buildStepProgressMap(events) {
+  const map = {};
   for (const ev of events) {
-    if (ev.type === 'step.started' || ev.type === 'step.completed') {
-      const isAgy = String(ev.agent || '').includes('antigravity');
-      const isCodex = String(ev.agent || '').includes('codex');
-      const actor = isAgy ? 'Antigravity' : (isCodex ? 'Codex' : 'Verificador local');
-      list.push({ id: ev.seq, actor, kind: isAgy ? 'agy' : (isCodex ? 'codex' : 'verify'), text: ev.message, time: ev.at.slice(11, 19) });
-    } else if (ev.type === 'log' && ev.fallback) {
-      list.push({ id: ev.seq, actor: 'OmniPilot', kind: 'warn', text: ev.message, time: ev.at.slice(11, 19) });
-    } else if (ev.type === 'files.changed') {
-      list.push({ id: ev.seq, actor: 'Codex', kind: 'codex', text: `Archivos actualizados: ${(ev.files ?? []).join(', ')}`, time: ev.at.slice(11, 19) });
-    } else if (ev.type === 'verification.completed') {
-      list.push({ id: ev.seq, actor: 'Verificador local', kind: ev.passed ? 'ok' : 'fail', text: ev.message, time: ev.at.slice(11, 19) });
-    } else if (ev.type === 'plan' && ev.source) {
-      const source = ev.source === 'local-project' ? ev.projectPath : 'Plantilla de demostración';
-      const script = ev.acceptanceScript ? ` · npm run ${ev.acceptanceScript}` : '';
-      list.push({ id: ev.seq, actor: 'OmniPilot', kind: 'verify', text: `Fuente: ${source}${script}`, time: ev.at.slice(11, 19) });
+    const stepId = ev.step;
+    if (!stepId) continue;
+    if (ev.type === 'step.started') {
+      map[stepId] = { ...(map[stepId] || {}), status: 'running', message: ev.message, time: ev.at.slice(11, 19) };
+    } else if (ev.type === 'step.completed') {
+      map[stepId] = { ...(map[stepId] || {}), status: 'completed', message: ev.message, time: ev.at.slice(11, 19) };
+    } else if (ev.type === 'step.failed') {
+      map[stepId] = { ...(map[stepId] || {}), status: 'failed', error: ev.message, reason: ev.reason || null, time: ev.at.slice(11, 19) };
+    } else if (ev.type === 'files.changed' && Array.isArray(ev.files)) {
+      map[stepId] = { ...(map[stepId] || {}), files: ev.files };
     }
   }
-  return list;
+  return map;
 }
 
+// Nombre visible de la IA que respondió el mensaje (campo provider del servidor).
+const PROVIDER_LABEL = { claude: 'Claude', antigravity: 'Antigravity', codex: 'Codex', local: 'OmniPilot' };
+
 export default function ChatWorkspace({
-  connected, diagnostics, mode,
+  connected, diagnostics, mode, chatSettings,
   composerText, setComposerText,
   messages, pendingAction, run, events, skills,
   onSendMessage, onConvertToTask, onResolvePendingAction, onRetryMessage, onApprove, onCancel, onNewTask, onDownloadEvidence, onDownloadPatch, onOpenSettings,
@@ -57,6 +65,8 @@ export default function ChatWorkspace({
   }, [messages.length, events.length, run?.status]);
 
   const activity = buildActivityMessages(events);
+  const stepStatuses = buildStepProgressMap(events);
+  const latestPlanMessageId = [...messages].reverse().find(m => m.plan)?.id ?? null;
   const modifiedFiles = [...new Set([
     ...events.filter(e => e.type === 'files.changed').flatMap(e => e.files ?? []),
     ...(run?.memory?.steps ?? []).flatMap(s => s.files ?? []),
@@ -69,13 +79,13 @@ export default function ChatWorkspace({
   const sourceName = isLocalProject
     ? (projectConfig.project?.projectPath === run.source.projectPath ? projectConfig.project.name : run.source.projectPath)
     : 'Plantilla de demostración';
-  const acceptanceLabel = isLocalProject
-    ? `npm run ${run.source.acceptanceScript}`
-    : (run?.memory?.acceptance || 'node --test password.test.js');
-
-  const resultLabel = run?.status === 'completed'
-    ? 'Pruebas aprobadas'
-    : (run?.status === 'cancelled' ? 'Ejecución cancelada' : 'Pruebas fallidas');
+  const acceptanceLabel = getAcceptanceLabel(run);
+  const resultLabel = getRunStatusLabel(run, events);
+  const effectiveUsage = (isRunning ? getLatestSseUsage(events) : null) || run?.usage;
+  const codexTokensText = formatProviderTokens(effectiveUsage?.codex, { isRunning });
+  const agyTokensText = formatProviderTokens(effectiveUsage?.antigravity, { isRunning });
+  const claudeTokensText = formatProviderTokens(effectiveUsage?.claude, { isRunning });
+  const tokenLevelName = formatTokenLevel(chatSettings?.tokenLevel);
 
   const evidencePayload = run ? {
     objetivo: run.goal,
@@ -134,7 +144,20 @@ export default function ChatWorkspace({
           <div key={m.id} className={m.role === 'user' ? 'bubble-row user' : 'bubble-row assistant'}>
             {m.role !== 'user' && <span className="bubble-avatar"><IconLogo size={16} /></span>}
             <div className={m.role === 'user' ? 'bubble user' : 'bubble assistant'}>
+              {m.role !== 'user' && m.provider && <span className="bubble-provider">{PROVIDER_LABEL[m.provider] ?? m.provider}</span>}
               <p>{m.text}</p>
+              {m.plan && (
+                <PlanCard
+                  plan={m.plan}
+                  stepStatuses={run && m.id === latestPlanMessageId ? stepStatuses : undefined}
+                  canApprove={!run && m.id === latestPlanMessageId}
+                  canEdit={!run && m.id === latestPlanMessageId}
+                  canCancel={(!run && m.id === latestPlanMessageId) || (isRunning && m.id === latestPlanMessageId)}
+                  busy={busy}
+                  onApprove={editedPlan => onConvertToTask?.(m.id, editedPlan)}
+                  onCancel={isRunning ? onCancel : undefined}
+                />
+              )}
               {(m.type === 'needs-project' || m.actions?.includes('select-project')) && (
                 <div className="inline-actions">
                   <button type="button" className="primary sm" onClick={onToggleProjectPicker} disabled={busy}>
@@ -142,21 +165,21 @@ export default function ChatWorkspace({
                   </button>
                 </div>
               )}
-              {(m.type === 'plan-conceptual' || m.actions?.includes('convert-to-task')) && !run && (
+              {(m.type === 'plan-conceptual' || m.actions?.includes('convert-to-task')) && !m.plan && !run && (
                 <div className="inline-actions">
                   <button type="button" className="primary sm" onClick={() => onConvertToTask(m.id)} disabled={busy}>
                     Convertir en tarea
                   </button>
                 </div>
               )}
-              {m.actions?.includes('prepare-plan') && pendingAction?.sourceMessageId !== m.id && (
+              {!m.plan && m.actions?.includes('prepare-plan') && pendingAction?.sourceMessageId !== m.id && (
                 <div className="inline-actions">
                   <button type="button" className="primary sm" onClick={() => onResolvePendingAction?.('prepare-plan')} disabled={sending || busy}>
                     Preparar plan
                   </button>
                 </div>
               )}
-              {pendingAction?.sourceMessageId === m.id && (
+              {!m.plan && pendingAction?.sourceMessageId === m.id && (
                 <div className="inline-actions">
                   <button type="button" className="primary sm" onClick={() => onResolvePendingAction?.('prepare-plan')} disabled={sending || busy}>
                     Preparar plan
@@ -199,6 +222,9 @@ export default function ChatWorkspace({
             author="Plan determinista"
             meta={(
               <span className="row-inline">
+                <StatusBadge variant={run.status === 'completed' ? 'ok' : (isPending || isRunning || run.status === 'cancelled' ? 'wait' : 'fail')}>
+                  {resultLabel}
+                </StatusBadge>
                 <StatusBadge variant={run.mode === 'codex' ? 'ok' : 'wait'}>
                   {run.mode === 'codex' ? 'Ejecución local real' : 'Modo demostración'}
                 </StatusBadge>
@@ -220,12 +246,21 @@ export default function ChatWorkspace({
               <small>OmniPilot trabaja sobre una copia temporal. Tu proyecto original no se modifica.</small>
             </div>
             <ol className="plan-compact">
-              {run.plan.map((s, i) => (
-                <li key={s.id}>
-                  <span className="mono-step">{i + 1}</span>
-                  <span>{s.title}</span>
-                </li>
-              ))}
+              {run.plan.map((s, i) => {
+                const st = getStepDisplayStatus(stepStatuses[s.id]);
+                return (
+                  <li key={s.id}>
+                    <span className="mono-step">{i + 1}</span>
+                    <span>
+                      {s.title}
+                      {s.model ? <span className="muted"> ({s.model})</span> : null}
+                    </span>
+                    <span className={`badge ${st.badgeClass}`}>
+                      {st.key === 'completed' ? '✓ ' : ''}{st.label}
+                    </span>
+                  </li>
+                );
+              })}
             </ol>
             <OddDelegationCard delegation={run.memory?.delegation} isTerminal={isTerminal} />
             <div className="inline-actions">
@@ -259,7 +294,9 @@ export default function ChatWorkspace({
         {isTerminal && (
           <div className={`result-card ${run.status}`}>
             <div className="between">
-              <strong className="result-title"><IconCheck /> {resultLabel}</strong>
+              <strong className="result-title">
+                {run.status === 'completed' && <IconCheck />} {resultLabel}
+              </strong>
               <span className="mono-tag">{formatDuration(run.startedAt, run.completedAt)} · {retries} reintentos</span>
             </div>
 
@@ -290,11 +327,17 @@ export default function ChatWorkspace({
                 <div><dt>Prueba de aceptación</dt><dd className="mono-inline">{evidencePayload.pruebaDeAceptacion}</dd></div>
                 <div><dt>Duración</dt><dd className="mono-inline">{evidencePayload.duracion}</dd></div>
                 <div>
-                  <dt>Consumo local (Codex / Antigravity)</dt>
+                  <dt>Consumo local (Codex / Antigravity / Claude)</dt>
                   <dd className="mono-inline">
-                    {run.usage?.codex?.level === 'unavailable' ? 'no reportado' : `${run.usage?.codex?.tokens ?? 0}/${run.usage?.codex?.budget ?? 0}`}
+                    Codex — Tokens usados: {codexTokensText}
+                    {effectiveUsage?.codex?.budget ? ` / Límite: ${effectiveUsage.codex.budget.toLocaleString()} (informativo)` : ''}
                     {' · '}
-                    {run.usage?.antigravity?.level === 'unavailable' ? 'no reportado' : `${run.usage?.antigravity?.tokens ?? 0}/${run.usage?.antigravity?.budget ?? 0}`}
+                    Antigravity — Tokens usados: {agyTokensText}
+                    {effectiveUsage?.antigravity?.budget ? ` / Límite: ${effectiveUsage.antigravity.budget.toLocaleString()} (informativo)` : ''}
+                    {' · '}
+                    Claude — Tokens usados: {claudeTokensText}
+                    {effectiveUsage?.claude?.budget ? ` / Límite: ${effectiveUsage.claude.budget.toLocaleString()} (informativo)` : ''}
+                    {` · Nivel: ${tokenLevelName}`}
                   </dd>
                 </div>
                 <div><dt>Estado final</dt><dd>{resultLabel}</dd></div>
