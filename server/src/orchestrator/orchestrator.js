@@ -5,14 +5,16 @@ import { createPlan } from './plan.js';
 import { route, canAgentRun } from './router.js';
 import { newMemory, writeMemory, buildBoundedContext } from '../memory/store.js';
 import { runProcess } from '../connectors/processRunner.js';
-import { codexConnector } from '../connectors/codexConnector.js';
+import { codexConnector, codex2Connector } from '../connectors/codexConnector.js';
 import { antigravityConnector } from '../connectors/antigravityConnector.js';
 import { resolveSafeWorkspacePath, initGitWorkspace, commitBaseline, captureGitPatch, getGitStatus } from '../security/workspaceGuard.js';
 import { redact } from '../security/runArtifacts.js';
 import { copyLocalProject, isExcludedProjectPath, captureAcceptanceManifest, verifyAcceptanceManifest } from '../projects/localProjects.js';
-import { createUsageState, applyUsageSnapshot, recordProviderUsage, isBudgetExceeded, isUsdBudgetExceeded, parseBudgetUsd } from '../metrics/usageTracker.js';
+import { claudeConnector } from '../connectors/claudeConnector.js';
+import { createUsageState, applyUsageSnapshot, recordProviderUsage, isBudgetExceeded, isUsdBudgetExceeded, parseBudgetUsd, usageSnapshot } from '../metrics/usageTracker.js';
 import { normalizeActiveSkillIds, buildSkillRulesForRole, buildOddDelegation } from './oddSkills.js';
 import { buildAgentFailure } from './failureEvidence.js';
+import { executePlan } from './planExecutor.js';
 
 const runs = new Map();
 const ALLOWED_MODES = new Set(['demo', 'codex']);
@@ -36,7 +38,7 @@ function normalizeRunSource(source) {
   };
 }
 
-export function createRun(goal, mode = 'demo', source = { type: 'template' }, budgets = {}, activeSkills = [], { budgetUsd } = {}) {
+export function createRun(goal, mode = 'demo', source = { type: 'template' }, budgets = {}, activeSkills = [], { budgetUsd, executionPlan } = {}) {
   if (typeof goal !== 'string' || !goal.trim() || goal.length > 1200) throw new Error('Objetivo inválido');
   if (!ALLOWED_MODES.has(mode)) throw new Error('Los conectores reales están bloqueados hasta validar docs/SPIKE.md');
   const normalizedSource = normalizeRunSource(source);
@@ -47,7 +49,15 @@ export function createRun(goal, mode = 'demo', source = { type: 'template' }, bu
       : (process.env.RUN_BUDGET_USD ? parseBudgetUsd(process.env.RUN_BUDGET_USD) : null));
   if (normalizedSource.type === 'local-project' && mode !== 'codex') throw new Error('local-project requiere mode codex');
   const id = randomUUID();
-  const plan = createPlan(mode);
+  const plan = executionPlan?.steps?.length
+    ? executionPlan.steps.map(s => ({
+      id: s.id,
+      role: s.role,
+      agent: s.agent,
+      model: s.model ?? null,
+      title: s.title || s.task || s.id,
+    }))
+    : createPlan(mode);
   const skills = normalizeActiveSkillIds(activeSkills);
   const acceptanceLabel = normalizedSource.type === 'local-project'
     ? `npm run ${normalizedSource.acceptanceScript}`
@@ -60,6 +70,7 @@ export function createRun(goal, mode = 'demo', source = { type: 'template' }, bu
     status: 'pending',
     source: normalizedSource,
     plan,
+    executionPlan: executionPlan || null,
     usage: createUsageState(budgets, { budgetUsd: resolvedBudgetUsd }),
     events: [],
     startedAt: null,
@@ -238,7 +249,9 @@ export async function startRun(
   root,
   {
     codex = codexConnector,
+    codex2 = codex2Connector,
     antigravity = antigravityConnector,
+    claude = claudeConnector,
     antigravityValidated = false,
     runner = runProcess,
     projectsRoot,
@@ -303,6 +316,33 @@ export async function startRun(
 
     if (run.mode === 'demo') {
       await runDemoFlow({ run, workspace, runner, logEvent, recordStep, recordDelegation, assertNotCancelled });
+    } else if (run.executionPlan) {
+      if (run.source.type === 'template') {
+        await writeFile(join(workspace, 'package.json'), JSON.stringify({ name: 'demo', type: 'module', scripts: { test: 'node --test password.test.js' } }, null, 2));
+        await writeFile(join(workspace, 'password.test.js'), testSource);
+      }
+      const settingsSnapshot = buildSettingsSnapshot(providerSettings, run.usage);
+      applyUsageSnapshot(run.usage, settingsSnapshot);
+      await logEvent('usage', 'Consumo actualizado', { usage: usageSnapshot(run.usage) });
+      await executePlan({
+        run,
+        dir,
+        workspace,
+        plan: run.executionPlan,
+        codex,
+        codex2,
+        antigravity,
+        claude,
+        runner,
+        logEvent,
+        recordStep,
+        assertNotCancelled,
+        assertWorkspaceSafe,
+        agentRegistry,
+        enforceBudget,
+        settingsSnapshot,
+        stepTimeoutMs: AGENT_STEP_TIMEOUT_MS,
+      });
     } else {
       await runCodexFlow({ run, dir, workspace, codex, antigravity, antigravityValidated, runner, logEvent, recordStep, recordDelegation, assertNotCancelled, assertWorkspaceSafe, enforceBudget, agentRegistry, providerSettings });
     }
@@ -369,23 +409,28 @@ async function runDemoFlow({ run, workspace, runner, logEvent, recordStep, recor
   run.status = result.code === 0 ? 'completed' : 'failed';
 }
 
-async function runCodexFlow({ run, dir, workspace, codex, antigravity, antigravityValidated, runner, logEvent, recordStep, recordDelegation, assertNotCancelled, assertWorkspaceSafe, enforceBudget = false, agentRegistry, providerSettings }) {
-  const settingsSnapshot = Object.freeze({
+function buildSettingsSnapshot(providerSettings, usage) {
+  return Object.freeze({
     providers: Object.freeze({
       codex: Object.freeze({
         enabled: providerSettings?.providers?.codex?.enabled !== false,
         usdPer1kTokens: Math.max(0, Number(providerSettings?.providers?.codex?.usdPer1kTokens ?? 0)),
-        tokenBudget: Number(providerSettings?.providers?.codex?.tokenBudget ?? run.usage.codex.budget),
+        tokenBudget: Number(providerSettings?.providers?.codex?.tokenBudget ?? usage.codex.budget),
       }),
       antigravity: Object.freeze({
         enabled: providerSettings?.providers?.antigravity?.enabled !== false,
         usdPer1kTokens: Math.max(0, Number(providerSettings?.providers?.antigravity?.usdPer1kTokens ?? 0)),
-        tokenBudget: Number(providerSettings?.providers?.antigravity?.tokenBudget ?? run.usage.antigravity.budget),
+        tokenBudget: Number(providerSettings?.providers?.antigravity?.tokenBudget ?? usage.antigravity.budget),
       }),
     }),
     runBudgetUsd: providerSettings?.runBudgetUsd ?? null,
   });
+}
+
+async function runCodexFlow({ run, dir, workspace, codex, antigravity, antigravityValidated, runner, logEvent, recordStep, recordDelegation, assertNotCancelled, assertWorkspaceSafe, enforceBudget = false, agentRegistry, providerSettings }) {
+  const settingsSnapshot = buildSettingsSnapshot(providerSettings, run.usage);
   applyUsageSnapshot(run.usage, settingsSnapshot);
+  await logEvent('usage', 'Consumo actualizado', { usage: usageSnapshot(run.usage) });
 
   if (!settingsSnapshot.providers.codex.enabled) {
     const message = 'Proveedor deshabilitado en configuración: codex';
@@ -442,6 +487,7 @@ async function runCodexFlow({ run, dir, workspace, codex, antigravity, antigravi
   await assertAgentPermitted('implement', 'codex', 'code-write', 'workspace-write');
   let impl = await codex.run(implPrompt, { workspace, sandbox: 'workspace-write', timeoutMs: AGENT_STEP_TIMEOUT_MS, signal: run.controller.signal });
   recordProviderUsage(run.usage, 'codex', impl.usage?.totalTokens ?? null);
+  await logEvent('usage', 'Consumo actualizado', { usage: usageSnapshot(run.usage) });
 
   if (!impl.ok && await antigravityUsable('code-write', 'accept-edits')) {
     codexFailedInRun = true;
@@ -464,6 +510,7 @@ async function runCodexFlow({ run, dir, workspace, codex, antigravity, antigravi
       signal: run.controller.signal,
     });
     recordProviderUsage(run.usage, 'antigravity', agyImpl.usage?.totalTokens ?? null);
+    await logEvent('usage', 'Consumo actualizado', { usage: usageSnapshot(run.usage) });
     impl = { ...agyImpl, output: agyImpl.untrustedResponse || agyImpl.error || '' };
   }
 
@@ -524,6 +571,7 @@ async function runCodexFlow({ run, dir, workspace, codex, antigravity, antigravi
     await assertAgentPermitted('review', 'antigravity', 'review', 'read-only');
     const agyRes = await antigravity.run(reviewPrompt, { workspace, timeoutMs: AGENT_STEP_TIMEOUT_MS, signal: run.controller.signal });
     recordProviderUsage(run.usage, 'antigravity', agyRes.usage?.totalTokens ?? null);
+    await logEvent('usage', 'Consumo actualizado', { usage: usageSnapshot(run.usage) });
     review = { ...agyRes, output: agyRes.untrustedResponse || agyRes.error || '' };
   } else {
     if (isBudgetExceeded(run.usage, 'codex')) {
@@ -541,6 +589,7 @@ async function runCodexFlow({ run, dir, workspace, codex, antigravity, antigravi
     await assertAgentPermitted('review', 'codex', 'code-read', 'read-only');
     review = await codex.run(reviewPrompt, { workspace, sandbox: 'read-only', timeoutMs: AGENT_STEP_TIMEOUT_MS, signal: run.controller.signal });
     recordProviderUsage(run.usage, 'codex', review.usage?.totalTokens ?? null);
+    await logEvent('usage', 'Consumo actualizado', { usage: usageSnapshot(run.usage) });
   }
   if (!review.ok) {
     const failure = buildAgentFailure('Revisión', review);
@@ -601,6 +650,7 @@ async function runCodexFlow({ run, dir, workspace, codex, antigravity, antigravi
       signal: run.controller.signal,
     });
     recordProviderUsage(run.usage, 'antigravity', agyFix.usage?.totalTokens ?? null);
+    await logEvent('usage', 'Consumo actualizado', { usage: usageSnapshot(run.usage) });
     fix = { ...agyFix, output: agyFix.untrustedResponse || agyFix.error || '' };
   } else {
     await recordDelegation('fix', { status: 'activo' });
@@ -608,6 +658,7 @@ async function runCodexFlow({ run, dir, workspace, codex, antigravity, antigravi
     await assertAgentPermitted('fix', 'codex', 'fix', 'workspace-write');
     fix = await codex.run(fixPrompt, { workspace, sandbox: 'workspace-write', timeoutMs: AGENT_STEP_TIMEOUT_MS, signal: run.controller.signal });
     recordProviderUsage(run.usage, 'codex', fix.usage?.totalTokens ?? null);
+    await logEvent('usage', 'Consumo actualizado', { usage: usageSnapshot(run.usage) });
     if (!fix.ok && await antigravityUsable('fix', 'accept-edits')) {
       const reason = fix.timedOut ? 'Codex agotó tiempo de espera' : 'Codex falló o sin crédito';
       await logEvent('log', `${reason}; cambiando automáticamente a Antigravity para corrección`, { fallback: true, reason });
@@ -628,6 +679,7 @@ async function runCodexFlow({ run, dir, workspace, codex, antigravity, antigravi
         signal: run.controller.signal,
       });
       recordProviderUsage(run.usage, 'antigravity', agyFix.usage?.totalTokens ?? null);
+      await logEvent('usage', 'Consumo actualizado', { usage: usageSnapshot(run.usage) });
       fix = { ...agyFix, output: agyFix.untrustedResponse || agyFix.error || '' };
     }
   }

@@ -1,18 +1,23 @@
 import express from 'express';
-import { resolve, isAbsolute } from 'node:path';
+import { resolve, isAbsolute, join } from 'node:path';
+import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createRun, getRun, publicRun, startRun, cancelRun, subscribe, markApproved } from '../orchestrator/orchestrator.js';
-import { codexConnector } from '../connectors/codexConnector.js';
+import { codexConnector, codex2Connector } from '../connectors/codexConnector.js';
 import { antigravityConnector } from '../connectors/antigravityConnector.js';
+import { claudeConnector } from '../connectors/claudeConnector.js';
 import { createConversationStore } from '../memory/conversationStore.js';
 import { createSettingsStore } from '../memory/settingsStore.js';
 import { classifyMessage } from '../orchestrator/messageClassifier.js';
 import {
   runOrchestratorChat,
+  detectRequestedProvider,
   offersPlanOrExecution,
   resolvePendingActionIntent,
   isDirectExecuteIntent,
   buildConceptualPlanReply,
+  validatePlan,
 } from '../orchestrator/chatOrchestrator.js';
 import { inspectLocalProject, validateLocalProjectSource } from '../projects/localProjects.js';
 import { buildEvidenceDocument, readSafePatch } from '../security/runArtifacts.js';
@@ -32,17 +37,33 @@ function sanitizeTargetScope(value) {
 }
 
 function taskGoalFromPlan(messages, sourceMessageId) {
+  // Convertible: plan conceptual o mensaje que trae un plan validado del orquestador.
+  const isConvertible = message => message.type === 'plan-conceptual' || Boolean(message.plan);
   let planIndex = typeof sourceMessageId === 'string'
-    ? messages.findIndex(message => message.id === sourceMessageId && message.type === 'plan-conceptual')
+    ? messages.findIndex(message => message.id === sourceMessageId && isConvertible(message))
     : -1;
   if (planIndex < 0) {
-    planIndex = messages.findLastIndex(message => message.type === 'plan-conceptual');
+    planIndex = messages.findLastIndex(isConvertible);
   }
   if (planIndex < 0) throw new Error('Plan conceptual no encontrado');
   for (let index = planIndex - 1; index >= 0; index -= 1) {
     if (messages[index].role === 'user') return messages[index].text.slice(0, 1200);
   }
   throw new Error('Mensaje original no encontrado');
+}
+
+// La conversación guarda el nombre o la ruta relativa del proyecto. Claude necesita la carpeta real.
+// Solo se usa si existe dentro de la carpeta de proyectos; si no, el chat corre sin carpeta.
+export function chatProjectFolder(conv, projectsRoot) {
+  const stored = conv?.projectConfig?.projectPath;
+  if (typeof stored !== 'string' || !stored.trim()) return null;
+  const root = projectsRoot?.trim?.() || join(homedir(), 'OmniPilotProjects');
+  const candidate = isAbsolute(stored) ? stored : resolve(root, stored);
+  try {
+    return statSync(candidate).isDirectory() ? candidate : null;
+  } catch {
+    return null;
+  }
 }
 
 export function createApp({
@@ -53,7 +74,9 @@ export function createApp({
   conversationsDir = DEFAULT_CONVERSATIONS_DIR,
   settingsPath = DEFAULT_SETTINGS_PATH,
   codex = codexConnector,
+  codex2 = codex2Connector,
   antigravity = antigravityConnector,
+  claude = claudeConnector,
   antigravityValidated = true,
   runner,
   agentRegistry,
@@ -115,6 +138,19 @@ export function createApp({
     const status = await codex.isAvailable();
     res.json({ provider: 'codex', ...status });
   });
+
+  // Modelos que el orquestador puede asignar a cada agente. Se cachean para no lanzar `agy models` en cada mensaje.
+  const MODELS_CACHE_TTL_MS = 10 * 60 * 1000;
+  let modelsCache = null;
+  async function detectAvailableModels() {
+    if (modelsCache && Date.now() - modelsCache.at < MODELS_CACHE_TTL_MS) return modelsCache.value;
+    const agyModels = antigravityValidated && typeof antigravity?.listModels === 'function'
+      ? await antigravity.listModels().catch(() => [])
+      : [];
+    const value = { antigravity: agyModels, codex: [] };
+    modelsCache = { at: Date.now(), value };
+    return value;
+  }
 
   app.get('/api/settings', async (_req, res) => {
     try {
@@ -337,7 +373,14 @@ export function createApp({
           }
         }
         const goalText = taskGoalFromPlan(conv.messages);
-        const run = createRun(goalText, mode, source, req.body?.budgets, req.body?.activeSkills);
+        const sourceMsg = conv.messages.findLast(m => m.plan);
+        let executionPlan = null;
+        if (sourceMsg?.plan) {
+          // validatePlan devuelve el plan validado o null (no un objeto { ok, plan, error }).
+          executionPlan = validatePlan(sourceMsg.plan, { availableModels: await detectAvailableModels() });
+          if (!executionPlan) return res.status(400).json({ error: 'Plan inválido' });
+        }
+        const run = createRun(goalText, mode, source, req.body?.budgets, req.body?.activeSkills, { executionPlan });
         runToConversation.set(run.id, conv.id);
         await conversations.attachRun(conv.id, run.id, 'plan_pending');
         const { conversation, message: reply } = await conversations.appendMessage(conv.id, {
@@ -350,16 +393,24 @@ export function createApp({
       }
 
       const saved = await settingsStore.get();
-      const provider = req.body?.orchestratorProvider || saved.chatProvider || 'auto';
+      const requested = detectRequestedProvider(text);
+      const provider = requested || req.body?.orchestratorProvider || saved.chatProvider || 'auto';
       const chatRes = await runOrchestratorChat({
         provider,
-        model: saved.chatModel,
+        projectPath: chatProjectFolder(conv, projectsRoot),
+        model: requested && requested !== saved.chatProvider ? null : saved.chatModel,
         style: saved.chatStyle,
+        tokenLevel: saved.tokenLevel,
+        availableModels: await detectAvailableModels(),
         messages: [...conv.messages, userMessage],
         text,
         hasProject: Boolean(conv.projectConfig),
+        project: conv.projectConfig
+          ? { name: conv.projectConfig.projectName, acceptance: conv.projectConfig.acceptanceScript }
+          : null,
         codex,
         antigravity,
+        claude,
         antigravityValidated,
       });
       if (!chatRes.ok) {
@@ -379,6 +430,8 @@ export function createApp({
         type: chatRes.type,
         text: chatRes.text,
         actions: chatRes.actions,
+        plan: chatRes.plan ?? undefined,
+        provider: chatRes.provider ?? undefined,
       });
       if (offersPlanOrExecution(chatRes.text)) {
         const updated = await conversations.setPendingAction(conv.id, {
@@ -504,16 +557,23 @@ export function createApp({
 
     const historyUpToSource = conv.messages.slice(0, conv.messages.findIndex(m => m.id === srcMsg.id) + 1);
     const saved = await settingsStore.get();
-    const provider = req.body?.orchestratorProvider || saved.chatProvider || 'auto';
+    const provider = detectRequestedProvider(srcMsg.text) || req.body?.orchestratorProvider || saved.chatProvider || 'auto';
     const chatRes = await runOrchestratorChat({
       provider,
+      projectPath: chatProjectFolder(conv, projectsRoot),
       model: saved.chatModel,
       style: saved.chatStyle,
+      tokenLevel: saved.tokenLevel,
+      availableModels: await detectAvailableModels(),
       messages: historyUpToSource,
       text: srcMsg.text,
       hasProject: Boolean(conv.projectConfig),
+      project: conv.projectConfig
+        ? { name: conv.projectConfig.projectName, acceptance: conv.projectConfig.acceptanceScript }
+        : null,
       codex,
       antigravity,
+      claude,
       antigravityValidated,
     });
 
@@ -581,7 +641,18 @@ export function createApp({
       source = { type: 'template' };
     }
 
-    const run = createRun(goalText, mode, source, req.body?.budgets, req.body?.activeSkills);
+    const sourceMsg = typeof req.body?.sourceMessageId === 'string'
+      ? conv.messages.find(m => m.id === req.body.sourceMessageId)
+      : conv.messages.findLast(m => m.plan);
+    const candidatePlan = req.body?.plan ?? sourceMsg?.plan ?? null;
+    let executionPlan = null;
+    if (candidatePlan) {
+      // validatePlan devuelve el plan validado o null (no un objeto { ok, plan, error }).
+      executionPlan = validatePlan(candidatePlan, { availableModels: await detectAvailableModels() });
+      if (!executionPlan) return res.status(400).json({ error: 'Plan inválido' });
+    }
+
+    const run = createRun(goalText, mode, source, req.body?.budgets, req.body?.activeSkills, { executionPlan });
     runToConversation.set(run.id, conv.id);
     await conversations.attachRun(conv.id, run.id, 'plan_pending');
     const { conversation, message: reply } = await conversations.appendMessage(conv.id, {
@@ -677,7 +748,7 @@ export function createApp({
     if (convId) await conversations.updateStatus(convId, 'running');
 
     const providerSettings = await settingsStore.get();
-    startRun(run, workspacesDir, { codex, antigravity, antigravityValidated, runner, projectsRoot, agentRegistry, providerSettings })
+    startRun(run, workspacesDir, { codex, codex2, antigravity, claude, antigravityValidated, runner, projectsRoot, agentRegistry, providerSettings })
       .catch(e => console.error('Run failure:', e.message))
       .finally(async () => {
         if (!convId) return;

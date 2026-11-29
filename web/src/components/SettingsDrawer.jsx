@@ -132,18 +132,20 @@ export default function SettingsDrawer({
                     <option key={m} value={`agy:${m}`}>Antigravity · {m}</option>
                   ))}
                   <option value="codex">Codex (read-only)</option>
+                  <option value="claude">Claude (orquestador, sin herramientas)</option>
                 </select>
               </div>
               <div className="kv-row">
-                <label htmlFor="chat-style">Estilo de respuesta</label>
+                <label htmlFor="token-level">Uso de tokens</label>
                 <select
-                  id="chat-style"
-                  value={chatSettings?.chatStyle || 'fast'}
-                  onChange={e => onUpdateChatSettings({ chatStyle: e.target.value })}
+                  id="token-level"
+                  value={chatSettings?.tokenLevel || 'low'}
+                  onChange={e => onUpdateChatSettings({ tokenLevel: e.target.value })}
                   disabled={!diagnostics || busy}
                 >
-                  <option value="fast">Rápido (90 palabras, bajo esfuerzo)</option>
-                  <option value="detailed">Detallado</option>
+                  <option value="low">Bajo (respuestas cortas, plan de hasta 3 pasos)</option>
+                  <option value="medium">Medio (hasta 180 palabras, plan de hasta 5 pasos)</option>
+                  <option value="high">Alto (hasta 320 palabras, plan de hasta 8 pasos)</option>
                 </select>
               </div>
             </div>

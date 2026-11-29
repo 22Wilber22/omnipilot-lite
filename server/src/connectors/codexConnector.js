@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { runProcess } from './processRunner.js';
 import { extractUsageFromEvents } from '../metrics/usageTracker.js';
 
@@ -30,30 +32,56 @@ function extractOutput(events, stdout) {
   return stdout.trim();
 }
 
-export function buildCodexArgs({ workspace, sandbox = DEFAULT_SANDBOX, prompt }) {
+export function buildCodexArgs({ workspace, sandbox = DEFAULT_SANDBOX, prompt, model }) {
   if (typeof workspace !== 'string' || !workspace.trim()) throw new Error('Workspace requerido');
   if (!ALLOWED_SANDBOX_MODES.has(sandbox)) throw new Error('Modo sandbox inválido');
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('Prompt requerido');
-  return [
+  const args = [
     '--ask-for-approval', 'never',
     'exec',
     '--cd', workspace.trim(),
     '--sandbox', sandbox,
     '--ephemeral',
     '--json',
-    prompt.trim(),
   ];
+  if (typeof model === 'string' && /^[a-zA-Z0-9._:/-]+$/.test(model.trim())) {
+    args.push('--model', model.trim());
+  }
+  args.push(prompt.trim());
+  return args;
 }
 
-export function createCodexConnector({ command = 'codex', runner = runProcess } = {}) {
+export function createCodexConnector({ command = 'codex', runner = runProcess, codexHome = null } = {}) {
+  const safeHome = typeof codexHome === 'string' && codexHome.trim() ? codexHome.trim() : null;
+  const env = safeHome ? { CODEX_HOME: safeHome } : undefined;
+
   return {
     async isAvailable({ timeoutMs = DEFAULT_AVAILABLE_TIMEOUT_MS, signal } = {}) {
-      const result = await runner({ command, args: ['--version'], timeoutMs, signal, maxOutput: 4096 });
-      const available = result.code === 0 && !result.error && !result.timedOut && !result.cancelled;
+      const result = await runner({ command, args: ['--version'], env, timeoutMs, signal, maxOutput: 4096 });
+      const versionOk = result.code === 0 && !result.error && !result.timedOut && !result.cancelled;
+      if (!versionOk) {
+        return {
+          available: false,
+          version: null,
+          error: result.error || result.stderr.trim() || `Exit ${result.code}`,
+        };
+      }
+      if (safeHome) {
+        const authRes = await runner({ command, args: ['login', 'status'], env, timeoutMs, signal, maxOutput: 4096 });
+        const authOut = `${authRes.stdout || ''}\n${authRes.stderr || ''}`;
+        const loggedIn = authRes.code === 0 && !authRes.error && !/not logged in/i.test(authOut);
+        if (!loggedIn) {
+          return {
+            available: false,
+            version: result.stdout.trim() || null,
+            error: 'Cuenta secundaria de Codex sin sesión iniciada',
+          };
+        }
+      }
       return {
-        available,
-        version: available ? result.stdout.trim() || null : null,
-        error: available ? null : (result.error || result.stderr.trim() || `Exit ${result.code}`),
+        available: true,
+        version: result.stdout.trim() || null,
+        error: null,
       };
     },
 
@@ -62,12 +90,13 @@ export function createCodexConnector({ command = 'codex', runner = runProcess } 
       const {
         workspace,
         sandbox = DEFAULT_SANDBOX,
+        model,
         timeoutMs = DEFAULT_RUN_TIMEOUT_MS,
         signal,
         maxOutput = 200000,
       } = context;
-      const args = buildCodexArgs({ workspace, sandbox, prompt });
-      const result = await runner({ command, args, cwd: workspace.trim(), timeoutMs, signal, maxOutput });
+      const args = buildCodexArgs({ workspace, sandbox, prompt, model });
+      const result = await runner({ command, args, cwd: workspace.trim(), env, timeoutMs, signal, maxOutput });
       const events = parseJsonLines(result.stdout);
       const usage = extractUsageFromEvents(events);
       const ok = result.code === 0 && !result.error && !result.timedOut && !result.cancelled;
@@ -90,3 +119,6 @@ export function createCodexConnector({ command = 'codex', runner = runProcess } 
 }
 
 export const codexConnector = createCodexConnector();
+export const codex2Connector = createCodexConnector({
+  codexHome: process.env.OMNI_CODEX_2_HOME || join(homedir(), '.codex-2'),
+});

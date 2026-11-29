@@ -1,6 +1,7 @@
 import { IconCheck, IconCode, IconFile, IconShield } from './Icons.jsx';
 import { StatusBadge } from './UiPrimitives.jsx';
 import UsageBar from './UsageBar.jsx';
+import { formatTokenLevel, getLatestSseUsage } from '../utils/runStatus.js';
 
 function agentStatus(available, isBusy, checked) {
   if (isBusy) return { label: 'En uso', variant: 'info' };
@@ -11,6 +12,7 @@ function agentStatus(available, isBusy, checked) {
 export default function ActiveTeamPanel({
   diagnostics,
   runUsage,
+  events = [],
   activeAgent,
   chatSettings,
   savedProjectConfig,
@@ -18,21 +20,26 @@ export default function ActiveTeamPanel({
   onOpenProjectPicker,
 }) {
   const checked = Boolean(diagnostics);
+  const effectiveUsage = (isRunning ? getLatestSseUsage(events) : null) || runUsage;
   const codexSt = agentStatus(Boolean(diagnostics?.codex?.available), String(activeAgent).includes('codex'), checked);
   const agySt = agentStatus(Boolean(diagnostics?.antigravity?.available), String(activeAgent).includes('antigravity'), checked);
+  const claudeAvailable = diagnostics?.claude !== undefined ? Boolean(diagnostics.claude.available) : true;
+  const claudeSt = agentStatus(claudeAvailable, String(activeAgent).includes('claude'), checked);
   const verifySt = activeAgent === 'local-verifier'
     ? { label: 'En uso', variant: 'info' }
     : { label: 'Disponible', variant: 'ok' };
 
-  const chatProviderLabel = chatSettings?.chatProvider === 'codex'
-    ? 'Codex'
-    : (chatSettings?.chatProvider === 'antigravity' ? 'Antigravity' : 'Automático');
-  const chatStyleLabel = chatSettings?.chatStyle === 'detailed' ? 'Detallado' : 'Rápido';
+  const chatProviderLabel = {
+    codex: 'Codex',
+    antigravity: 'Antigravity',
+    claude: 'Claude',
+  }[chatSettings?.chatProvider] || 'Automático';
+  const tokenLevelLabel = `Nivel: ${formatTokenLevel(chatSettings?.tokenLevel)}`;
 
   return (
     <div className="team-list">
       <div className="conv-chip">
-        Conversación: <strong>{chatProviderLabel}</strong> · {chatStyleLabel}
+        Conversación: <strong>{chatProviderLabel}</strong> · {tokenLevelLabel}
       </div>
 
       {savedProjectConfig && (
@@ -53,8 +60,8 @@ export default function ActiveTeamPanel({
           <StatusBadge variant={codexSt.variant}>{codexSt.label}</StatusBadge>
         </div>
         <p className="muted">Implementación y corrección</p>
-        <UsageBar usage={runUsage?.codex} label="Presupuesto local Codex" />
-        <p className="muted mono-inline">Costo estimado: ${(runUsage?.codex?.costUsd ?? 0).toFixed(4)} USD</p>
+        <UsageBar usage={effectiveUsage?.codex} label="Presupuesto local Codex" tokenLevel={chatSettings?.tokenLevel} isRunning={isRunning} />
+        <p className="muted mono-inline">Costo estimado: ${(effectiveUsage?.codex?.costUsd ?? 0).toFixed(4)} USD</p>
       </article>
 
       <article className="team-card">
@@ -63,8 +70,18 @@ export default function ActiveTeamPanel({
           <StatusBadge variant={agySt.variant}>{agySt.label}</StatusBadge>
         </div>
         <p className="muted">Planificación y revisión</p>
-        <UsageBar usage={runUsage?.antigravity} label="Presupuesto local Antigravity" />
-        <p className="muted mono-inline">Costo estimado: ${(runUsage?.antigravity?.costUsd ?? 0).toFixed(4)} USD</p>
+        <UsageBar usage={effectiveUsage?.antigravity} label="Presupuesto local Antigravity" tokenLevel={chatSettings?.tokenLevel} isRunning={isRunning} />
+        <p className="muted mono-inline">Costo estimado: ${(effectiveUsage?.antigravity?.costUsd ?? 0).toFixed(4)} USD</p>
+      </article>
+
+      <article className="team-card">
+        <div className="between">
+          <strong className="team-name"><IconCode /> Claude</strong>
+          <StatusBadge variant={claudeSt.variant}>{claudeSt.label}</StatusBadge>
+        </div>
+        <p className="muted">Orquestación, revisión e implementación</p>
+        <UsageBar usage={effectiveUsage?.claude} label="Presupuesto local Claude" tokenLevel={chatSettings?.tokenLevel} isRunning={isRunning} />
+        <p className="muted mono-inline">Costo estimado: ${(effectiveUsage?.claude?.costUsd ?? 0).toFixed(4)} USD</p>
       </article>
 
       <article className="team-card">
@@ -76,9 +93,9 @@ export default function ActiveTeamPanel({
       </article>
 
       <div className="conv-chip mono-inline">
-        Total estimado: <strong>${(runUsage?.costUsd ?? 0).toFixed(4)} USD</strong>
-        {runUsage?.costUsdPartial ? ' (parcial)' : ''}
-        {runUsage?.budgetUsd ? <> / ${Number(runUsage.budgetUsd).toFixed(2)} tope</> : null}
+        Total estimado: <strong>${(effectiveUsage?.costUsd ?? 0).toFixed(4)} USD</strong>
+        {effectiveUsage?.costUsdPartial ? ' (parcial)' : ''}
+        {effectiveUsage?.budgetUsd ? <> / ${Number(effectiveUsage.budgetUsd).toFixed(2)} tope</> : null}
       </div>
 
       <p className="muted sidebar-note">El orquestador elige según el rol y disponibilidad.</p>
