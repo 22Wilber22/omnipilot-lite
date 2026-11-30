@@ -16,6 +16,7 @@ describe('codexConnector (fake processes)', () => {
       '--sandbox', 'read-only',
       '--ephemeral',
       '--json',
+      '-c', 'service_tier=default',
       'Responde únicamente OMNIPILOT_OK.',
     ]);
   });
@@ -75,6 +76,7 @@ describe('codexConnector (fake processes)', () => {
       '--sandbox', 'read-only',
       '--ephemeral',
       '--json',
+      '-c', 'service_tier=default',
       'Responde únicamente OMNIPILOT_OK.',
     ]);
   });

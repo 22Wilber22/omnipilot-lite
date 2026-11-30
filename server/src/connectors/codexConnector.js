@@ -51,6 +51,8 @@ export function buildCodexArgs({ workspace, sandbox = DEFAULT_SANDBOX, prompt, m
     args.push('--model', model.trim());
   }
   if (CODEX_EFFORTS.has(effort)) args.push('-c', `model_reasoning_effort=${effort}`);
+  // Tier fijo: el modo rápido (priority) cambia costo y velocidad; OmniPilot siempre usa el tier estándar.
+  args.push('-c', 'service_tier=default');
   args.push(prompt.trim());
   return args;
 }
