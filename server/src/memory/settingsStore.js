@@ -21,6 +21,8 @@ const DEFAULT_PROVIDERS = Object.freeze({
   antigravity: Object.freeze({ enabled: true, usdPer1kTokens: 0, tokenBudget: DEFAULT_BUDGETS.antigravity }),
 });
 
+import { USAGE_LEVELS, USAGE_PROVIDERS, DEFAULT_USAGE_LEVELS } from '../orchestrator/usageLevels.js';
+
 export const settingsSchema = z.object({
   chatProvider: z.enum(['auto', 'antigravity', 'codex', 'claude']).default('auto'),
   chatModel: z.string().max(120).nullable().default(null),
@@ -34,6 +36,11 @@ export const settingsSchema = z.object({
     antigravity: { ...DEFAULT_PROVIDERS.antigravity },
   }),
   runBudgetUsd: z.number().finite().gt(0).lte(100).nullable().default(null),
+  usageLevels: z.object({
+    codex: z.enum(USAGE_LEVELS).default(DEFAULT_USAGE_LEVELS.codex),
+    antigravity: z.enum(USAGE_LEVELS).default(DEFAULT_USAGE_LEVELS.antigravity),
+    claude: z.enum(USAGE_LEVELS).default(DEFAULT_USAGE_LEVELS.claude),
+  }).strict().default({ ...DEFAULT_USAGE_LEVELS }),
   updatedAt: z.string().optional(),
 }).strict();
 
@@ -47,6 +54,7 @@ const settingsPatchSchema = z.object({
     antigravity: providerPatchSchema.optional(),
   }).strict().optional(),
   runBudgetUsd: z.number().finite().gt(0).lte(100).nullable().optional(),
+  usageLevels: z.object(Object.fromEntries(USAGE_PROVIDERS.map(id => [id, z.enum(USAGE_LEVELS).optional()]))).strict().optional(),
 }).strict();
 
 export const DEFAULT_SETTINGS = Object.freeze({
@@ -59,6 +67,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     antigravity: { ...DEFAULT_PROVIDERS.antigravity },
   },
   runBudgetUsd: null,
+  usageLevels: { ...DEFAULT_USAGE_LEVELS },
 });
 
 export function createSettingsStore(filePath) {
@@ -83,6 +92,7 @@ export function createSettingsStore(filePath) {
           codex: { ...current.providers.codex, ...(validatedPatch.providers?.codex ?? {}) },
           antigravity: { ...current.providers.antigravity, ...(validatedPatch.providers?.antigravity ?? {}) },
         },
+        usageLevels: { ...current.usageLevels, ...(validatedPatch.usageLevels ?? {}) },
         updatedAt: new Date().toISOString(),
       });
       await mkdir(dirname(filePath), { recursive: true });

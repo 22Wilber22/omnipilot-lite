@@ -10,7 +10,19 @@ const NEXT_STATUS = {
   active: 'suggested',
 };
 
-const USAGE_OPTIONS = ['Mínimo', 'Bajo', 'Medio', 'Alto', 'Máximo'];
+// Lista dinámica: cada IA del orquestador aparece aquí con su nivel de uso.
+const USAGE_PROVIDERS = [
+  { id: 'codex', label: 'Codex' },
+  { id: 'antigravity', label: 'Antigravity' },
+  { id: 'claude', label: 'Claude' },
+];
+const USAGE_OPTIONS = [
+  { value: 'minimo', label: 'Mínimo' },
+  { value: 'bajo', label: 'Bajo' },
+  { value: 'medio', label: 'Medio' },
+  { value: 'alto', label: 'Alto' },
+  { value: 'maximo', label: 'Máximo' },
+];
 const BUDGET_OPTIONS = [10000, 20000, 40000, 80000];
 
 export default function SettingsDrawer({
@@ -220,18 +232,19 @@ export default function SettingsDrawer({
           <section className="settings-block">
             <h3>E. Uso de IA</h3>
             <div className="kv-list">
-              <div className="kv-row">
-                <label htmlFor="usage-codex">Codex</label>
-                <select id="usage-codex" value={usageLevels.codex} onChange={e => setUsageLevels(u => ({ ...u, codex: e.target.value }))}>
-                  {USAGE_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
-                </select>
-              </div>
-              <div className="kv-row">
-                <label htmlFor="usage-agy">Antigravity</label>
-                <select id="usage-agy" value={usageLevels.antigravity} onChange={e => setUsageLevels(u => ({ ...u, antigravity: e.target.value }))}>
-                  {USAGE_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
-                </select>
-              </div>
+              {USAGE_PROVIDERS.map(({ id, label }) => (
+                <div className="kv-row" key={id}>
+                  <label htmlFor={`usage-${id}`}>{label}</label>
+                  <select
+                    id={`usage-${id}`}
+                    value={chatSettings?.usageLevels?.[id] ?? 'bajo'}
+                    onChange={e => onUpdateChatSettings({ usageLevels: { [id]: e.target.value } })}
+                    disabled={!diagnostics || busy}
+                  >
+                    {USAGE_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                  </select>
+                </div>
+              ))}
               <div className="kv-row">
                 <label htmlFor="budget-codex">Presupuesto local · Codex</label>
                 <select

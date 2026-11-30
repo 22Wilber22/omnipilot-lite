@@ -95,3 +95,33 @@ describe('IA que respondió cada mensaje', () => {
     }
   });
 });
+
+import { loadSharedInstructions } from '../src/orchestrator/sharedInstructions.js';
+describe('instrucciones compartidas para los agentes', () => {
+  it('AGENTS.md existe y entra al prompt del orquestador', async () => {
+    expect(loadSharedInstructions()).toContain('Instrucciones compartidas');
+    const prompts = [];
+    const claude = {
+      async isAvailable() { return { available: true }; },
+      async run(p) { prompts.push(p); return { ok: true, untrustedResponse: JSON.stringify({ reply: 'ok', intent: 'chat', actions: [] }) }; },
+    };
+    await runOrchestratorChat({ text: 'hola', provider: 'claude', claude });
+    expect(prompts[0]).toContain('<instrucciones_compartidas>');
+  });
+});
+
+import { buildStepPrompt } from '../src/orchestrator/planExecutor.js';
+import { buildSkillRulesForRole } from '../src/orchestrator/oddSkills.js';
+describe('skills activas llegan al prompt del paso', () => {
+  const step = { id: 's2', role: 'implement', agent: 'codex', task: 'Corregir', depends_on: [] };
+  it('una skill activa añade su regla al prompt del paso', () => {
+    const rules = buildSkillRulesForRole(['focused-changes'], 'implement', { goal: 'x' });
+    const prompt = buildStepPrompt(step, {}, { skillRules: rules });
+    expect(prompt).toContain('Reglas de skills activas');
+    expect(prompt).toContain(rules[0]);
+  });
+  it('sin skills activas no añade el bloque', () => {
+    const prompt = buildStepPrompt(step, {}, { skillRules: [] });
+    expect(prompt).not.toContain('Reglas de skills activas');
+  });
+});

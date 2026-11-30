@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildClaudeArgs, createClaudeConnector } from '../src/connectors/claudeConnector.js';
+import { buildClaudeArgs, createClaudeConnector, parseClaudeOutput } from '../src/connectors/claudeConnector.js';
 import { validatePlan } from '../src/orchestrator/chatOrchestrator.js';
 import { canAgentRun } from '../src/orchestrator/router.js';
 import { createUsageState, recordProviderUsage, usageSnapshot } from '../src/metrics/usageTracker.js';
@@ -59,5 +59,28 @@ describe('Claude con acceso de escritura en la copia', () => {
     expect(snap.claude.budget).toBe(40000);
     expect(snap.claude.costUsd).toBeCloseTo(0.01, 6);
     expect(snap.costUsd).toBeCloseTo(0.01, 6);
+  });
+});
+
+describe('esfuerzo y tope por llamada en Claude', () => {
+  it('pasa --effort y --max-budget-usd solo con valores válidos', () => {
+    const args = buildClaudeArgs({ prompt: 'x', effort: 'low', maxBudgetUsd: 0.5 });
+    expect(args[args.indexOf('--effort') + 1]).toBe('low');
+    expect(args[args.indexOf('--max-budget-usd') + 1]).toBe('0.5');
+    const bad = buildClaudeArgs({ prompt: 'x', effort: 'turbo', maxBudgetUsd: -1 });
+    expect(bad).not.toContain('--effort');
+    expect(bad).not.toContain('--max-budget-usd');
+  });
+
+  it('detecta el corte por presupuesto del CLI', () => {
+    const out = JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', is_error: true });
+    expect(parseClaudeOutput(out)).toMatchObject({ error: 'budget_exceeded', budgetExceeded: true });
+  });
+});
+
+describe('tokens y diagnóstico de Claude', () => {
+  it('lee los tokens de entrada y salida de la respuesta', () => {
+    const out = JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok', usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 999 } });
+    expect(parseClaudeOutput(out).usage).toEqual({ totalTokens: 15 });
   });
 });

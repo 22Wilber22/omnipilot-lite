@@ -52,7 +52,7 @@ export default function App() {
   const [showProjectPicker, setShowProjectPicker] = useState(false);
   const [targetScope, setTargetScope] = useState('');
   const [savedProjectConfig, setSavedProjectConfig] = useState(null);
-  const [chatSettings, setChatSettings] = useState({ chatProvider: 'auto', chatModel: null, chatStyle: 'fast', tokenLevel: 'low' });
+  const [chatSettings, setChatSettings] = useState({ chatProvider: 'auto', chatModel: null, chatStyle: 'fast', tokenLevel: 'low', usageLevels: { codex: 'medio', antigravity: 'bajo', claude: 'bajo' } });
   const [availableModels, setAvailableModels] = useState({ antigravity: [] });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

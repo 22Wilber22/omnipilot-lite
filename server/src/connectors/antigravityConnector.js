@@ -31,7 +31,7 @@ export function buildAntigravityArgs({ prompt, effort, model, mode = 'plan' } = 
     '--mode', safeMode,
     '--sandbox',
   ];
-  if (effort === 'low') args.push('--effort', 'low');
+  if (['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) args.push('--effort', effort);
   if (typeof model === 'string' && /^[a-zA-Z0-9._:/-]+$/.test(model.trim())) {
     args.push('--model', model.trim());
   }

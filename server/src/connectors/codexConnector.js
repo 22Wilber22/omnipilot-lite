@@ -32,7 +32,10 @@ function extractOutput(events, stdout) {
   return stdout.trim();
 }
 
-export function buildCodexArgs({ workspace, sandbox = DEFAULT_SANDBOX, prompt, model }) {
+// Esfuerzo de razonamiento verificado con la CLI: low, medium, high (clave model_reasoning_effort).
+const CODEX_EFFORTS = new Set(['low', 'medium', 'high']);
+
+export function buildCodexArgs({ workspace, sandbox = DEFAULT_SANDBOX, prompt, model, effort = null }) {
   if (typeof workspace !== 'string' || !workspace.trim()) throw new Error('Workspace requerido');
   if (!ALLOWED_SANDBOX_MODES.has(sandbox)) throw new Error('Modo sandbox inválido');
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('Prompt requerido');
@@ -47,6 +50,7 @@ export function buildCodexArgs({ workspace, sandbox = DEFAULT_SANDBOX, prompt, m
   if (typeof model === 'string' && /^[a-zA-Z0-9._:/-]+$/.test(model.trim())) {
     args.push('--model', model.trim());
   }
+  if (CODEX_EFFORTS.has(effort)) args.push('-c', `model_reasoning_effort=${effort}`);
   args.push(prompt.trim());
   return args;
 }
@@ -91,11 +95,12 @@ export function createCodexConnector({ command = 'codex', runner = runProcess, c
         workspace,
         sandbox = DEFAULT_SANDBOX,
         model,
+        effort = null,
         timeoutMs = DEFAULT_RUN_TIMEOUT_MS,
         signal,
         maxOutput = 200000,
       } = context;
-      const args = buildCodexArgs({ workspace, sandbox, prompt, model });
+      const args = buildCodexArgs({ workspace, sandbox, prompt, model, effort });
       const result = await runner({ command, args, cwd: workspace.trim(), env, timeoutMs, signal, maxOutput });
       const events = parseJsonLines(result.stdout);
       const usage = extractUsageFromEvents(events);
