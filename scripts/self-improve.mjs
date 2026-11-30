@@ -79,7 +79,7 @@ async function attemptTask(task, attempt, feedback) {
     acceptance: task.acceptance || 'build',
     risks: [],
     steps: [
-      { id: 's1', agent: 'antigravity', role: 'implement', task: goal, depends_on: [], inputs: [], expected_output: 'cambio mínimo en el archivo indicado' },
+      { id: 's1', agent: 'antigravity', role: 'implement', task: goal.slice(0, 600), depends_on: [], inputs: [], expected_output: 'cambio mínimo en los archivos indicados' },
       { id: 's2', agent: 'antigravity', role: 'review', task: 'Revisa solo lectura que el cambio cumpla la meta y no toque otros archivos.', depends_on: ['s1'], inputs: [], expected_output: 'veredicto breve' },
       { id: 's3', agent: 'local-verifier', role: 'verify', task: 'Ejecutar la prueba de aceptación permitida.', depends_on: ['s2'], inputs: [], expected_output: 'resultado' },
     ],
@@ -101,7 +101,13 @@ async function runTask(task) {
   const records = [];
   let feedback = '';
   for (let attempt = 1; attempt <= config.maxAttempts; attempt += 1) {
-    const result = await attemptTask(task, attempt, feedback);
+    let result;
+    try {
+      result = await attemptTask(task, attempt, feedback);
+    } catch (err) {
+      // Un error de API no detiene el bucle: se registra como intento fallido y se reintenta si quedan intentos.
+      result = { name: null, patch: '', run: null, error: err.message };
+    }
     if (config.dryRun) {
       records.push({ attempt, goal: result.goal, dryRun: true });
       break;
