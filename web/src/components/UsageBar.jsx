@@ -38,7 +38,7 @@ export default function UsageBar({
       </div>
       <div className="usage-head">
         <span className="muted">
-          Ajuste de tokens: {levelName}
+          Detalle de planes: {levelName}
           {hasBudget ? ` · Límite: ${usage.budget.toLocaleString()} (informativo)` : ''}
         </span>
       </div>
