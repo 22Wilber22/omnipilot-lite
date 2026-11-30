@@ -13,3 +13,10 @@ describe('buildStepPrompt', () => {
     expect(prompt).not.toContain('No crees copias');
   });
 });
+
+describe('buildStepPrompt meta del run', () => {
+  it('incluye la meta del run para que la revisión la conozca', () => {
+    const prompt = buildStepPrompt({ id: 's2', role: 'review', agent: 'codex', task: 'revisar', depends_on: [] }, {}, { goal: 'Cambiar el placeholder' });
+    expect(prompt).toContain('Meta del run: Cambiar el placeholder');
+  });
+});

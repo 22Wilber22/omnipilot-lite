@@ -79,7 +79,7 @@ const WRITE_ROLES = new Set(['implement', 'fix']);
 // Modelo de Antigravity para programar mientras Neon sea la opción por defecto.
 const ANTIGRAVITY_CODING_MODEL = 'gemini-4-neon-medium';
 
-export function buildStepPrompt(step, dependencyOutputs = {}, { skillRules = [] } = {}) {
+export function buildStepPrompt(step, dependencyOutputs = {}, { skillRules = [], goal = '' } = {}) {
   const depEntries = (step.depends_on || []).map(depId => ({
     stepId: depId,
     summary: sanitizeText(dependencyOutputs[depId] || '', 1200),
@@ -94,6 +94,7 @@ export function buildStepPrompt(step, dependencyOutputs = {}, { skillRules = [] 
   return [
     sharedInstructionsBlock(),
     skillBlock,
+    goal ? `Meta del run: ${sanitizeText(goal, 600)}` : '',
     `Rol asignado: ${step.role} (agente: ${step.agent}).`,
     WRITE_ROLES.has(step.role)
       ? 'Tu directorio de trabajo ya es la copia del proyecto. Edita los archivos dentro de ese directorio. No crees copias ni escribas en otras rutas (por ejemplo /tmp).'
@@ -216,7 +217,7 @@ export async function executePlan({
         }
 
         const before = await getGitStatus(workspace, { runner, signal: run.controller.signal });
-        const prompt = buildStepPrompt(step, dependencyOutputs, { skillRules: buildSkillRulesForRole(run.memory?.skills, step.role, { goal: run.goal }) });
+        const prompt = buildStepPrompt(step, dependencyOutputs, { skillRules: buildSkillRulesForRole(run.memory?.skills, step.role, { goal: run.goal }), goal: run.goal });
         const callReader = agent => {
           const level = settingsSnapshot?.usageLevels?.[agent];
           const effortR = usageLevelToEffort(level) ?? undefined;
@@ -287,7 +288,7 @@ export async function executePlan({
         }
 
         const before = await getGitStatus(workspace, { runner, signal: run.controller.signal });
-        const prompt = buildStepPrompt(step, dependencyOutputs, { skillRules: buildSkillRulesForRole(run.memory?.skills, step.role, { goal: run.goal }) });
+        const prompt = buildStepPrompt(step, dependencyOutputs, { skillRules: buildSkillRulesForRole(run.memory?.skills, step.role, { goal: run.goal }), goal: run.goal });
         const callWriter = agent => {
           const connector = agent === 'claude' ? claude : (agent === 'antigravity' ? antigravity : (agent === 'codex-2' ? codex2 : codex));
           if (!connector) throw new Error(`Conector no disponible para ${agent}`);
