@@ -245,6 +245,7 @@ export async function executePlan({
         }
         if (!res) throw readError ?? new Error(`Sin agente disponible para ${step.role}`);
         recordProviderUsage(run.usage, usedReader, res.usage?.totalTokens ?? null);
+        artifact.agent = usedReader;
         await emitUsage();
         await assertWorkspaceSafe();
         const after = await getGitStatus(workspace, { runner, signal: run.controller.signal });
@@ -321,6 +322,7 @@ export async function executePlan({
         if (!res) throw writeError ?? new Error(`Sin agente disponible para ${step.role}`);
         recordProviderUsage(run.usage, usedWriter === 'codex-2' ? 'codex' : usedWriter, res.usage?.totalTokens ?? null);
         lastWriter = usedWriter === 'codex-2' ? 'codex' : usedWriter;
+        artifact.agent = usedWriter;
         await emitUsage();
         if (!res.ok) {
           throw new Error(sanitizeText(res.error || res.stderr || 'Fallo en implementación', 400, { fromEnd: true }));
