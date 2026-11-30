@@ -4,7 +4,7 @@ export const AGENT_REGISTRY = Object.freeze({
   codex: Object.freeze({
     id: 'codex',
     provider: 'Codex',
-    capabilities: Object.freeze(['code-write', 'code-read', 'fix']),
+    capabilities: Object.freeze(['code-write', 'code-read', 'fix', 'plan', 'review']),
     allowedPermissions: Object.freeze(['workspace-write', 'read-only']),
   }),
   'codex-2': Object.freeze({

@@ -302,7 +302,7 @@ export async function executePlan({
         let writeError = null;
         const writerCandidates = writer === 'codex-2'
           ? [writer]
-          : fallbackCandidates(writer, settingsSnapshot?.providers).filter(agent => canAgentRun(agent, reqCap, writePermission, agentRegistry));
+          : fallbackCandidates(writer, settingsSnapshot?.providers).filter(agent => canAgentRun(agent, reqCap, agent === 'antigravity' ? 'accept-edits' : 'workspace-write', agentRegistry));
         for (const candidate of writerCandidates) {
           try {
             const r = await callWriter(candidate);

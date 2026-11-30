@@ -8,7 +8,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluateCandidate, changedFilesFromPatch, scanPatchForSecrets } from '../server/src/selfimprove/gate.js';
-import { appendLedger, verifyLedgerText } from '../server/src/selfimprove/ledger.js';
+import { appendLedger, loadLedgerKey, verifyLedgerText } from '../server/src/selfimprove/ledger.js';
 
 const exec = promisify(execFile);
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -135,7 +135,8 @@ async function main() {
   await mkdir(config.outDir, { recursive: true });
   const out = join(config.outDir, `report-${Date.now()}.json`);
   await writeFile(out, JSON.stringify(report, null, 2), { mode: 0o600 });
-  const ledgerCheck = verifyLedgerText(await readFile(join(config.outDir, 'ledger.jsonl'), 'utf8').catch(() => ''));
+  const ledgerKey = await loadLedgerKey();
+  const ledgerCheck = verifyLedgerText(await readFile(join(config.outDir, 'ledger.jsonl'), 'utf8').catch(() => ''), { key: ledgerKey });
   console.log(`Registro: ${ledgerCheck.ok ? `íntegro (${ledgerCheck.count} entradas)` : `ALTERADO en la línea ${ledgerCheck.brokenAt}`}`);
   console.log(`Reporte: ${out}`);
   console.log('Nada se ha unido a main. Revisa los diffs antes de cualquier merge.');
