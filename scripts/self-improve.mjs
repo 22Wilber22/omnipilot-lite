@@ -73,10 +73,19 @@ async function attemptTask(task, attempt, feedback) {
   const conv = await api('POST', '/api/conversations', {
     projectConfig: { sourceType: 'local-project', projectPath: name, acceptanceScript: task.acceptance || 'build' },
   });
-  // Se envía la tarea tal cual, como en la interfaz: el orquestador crea el run con su plan en espera.
-  const sent = await api('POST', `/api/conversations/${conv.id}/messages`, { text: goal.slice(0, 1200) });
-  const created = sent.run;
-  if (!created?.id) return { name, copy, run: null, error: 'el orquestador no creó un plan ejecutable' };
+  // Plan explícito: pasa por el ejecutor real (implementación, revisión y verificación fija).
+  const plan = task.plan ?? {
+    goal,
+    acceptance: task.acceptance || 'build',
+    risks: [],
+    steps: [
+      { id: 's1', agent: 'antigravity', role: 'implement', task: goal, depends_on: [], inputs: [], expected_output: 'cambio mínimo en el archivo indicado' },
+      { id: 's2', agent: 'antigravity', role: 'review', task: 'Revisa solo lectura que el cambio cumpla la meta y no toque otros archivos.', depends_on: ['s1'], inputs: [], expected_output: 'veredicto breve' },
+      { id: 's3', agent: 'local-verifier', role: 'verify', task: 'Ejecutar la prueba de aceptación permitida.', depends_on: ['s2'], inputs: [], expected_output: 'resultado' },
+    ],
+  };
+  const { run: created } = await api('POST', `/api/conversations/${conv.id}/convert-to-task`, { goal: goal.slice(0, 1200), plan });
+  if (!created?.id) return { name, copy, run: null, error: 'el ejecutor no creó el run' };
   await api('POST', `/api/runs/${created.id}/approve`, {});
   const run = await waitForRun(created.id);
   let patch = '';
