@@ -1,0 +1,7 @@
+[
+  {
+    "id": "placeholder",
+    "goal": "Cambia el placeholder del campo de tarea en web/src/components/TaskView.jsx a 'Describe la tarea que quieres que el equipo haga.'. No toques otros archivos.",
+    "acceptance": "build"
+  }
+]

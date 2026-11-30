@@ -8,3 +8,6 @@ workspaces/*
 data/
 *.log
 .DS_Store
+
+# Reportes del bucle de auto-mejora
+reports/

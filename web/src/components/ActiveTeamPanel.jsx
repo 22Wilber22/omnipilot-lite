@@ -34,7 +34,7 @@ export default function ActiveTeamPanel({
     antigravity: 'Antigravity',
     claude: 'Claude',
   }[chatSettings?.chatProvider] || 'Automático';
-  const tokenLevelLabel = `Ajuste de tokens: ${formatTokenLevel(chatSettings?.tokenLevel)}`;
+  const tokenLevelLabel = `Detalle de planes: ${formatTokenLevel(chatSettings?.tokenLevel)}`;
 
   return (
     <div className="team-list">
@@ -61,7 +61,7 @@ export default function ActiveTeamPanel({
         </div>
         <p className="muted">Implementación y corrección</p>
         <UsageBar usage={effectiveUsage?.codex} label="Presupuesto local Codex" tokenLevel={chatSettings?.tokenLevel} isRunning={isRunning} />
-        <p className="muted mono-inline">Costo estimado: ${(effectiveUsage?.codex?.costUsd ?? 0).toFixed(4)} USD</p>
+        <p className="muted mono-inline">{effectiveUsage?.codex?.usdPer1kTokens > 0 ? `Costo estimado: ${(effectiveUsage?.codex?.costUsd ?? 0).toFixed(4)} USD` : 'Costo: sin tarifa verificada'}</p>
       </article>
 
       <article className="team-card">
@@ -71,7 +71,7 @@ export default function ActiveTeamPanel({
         </div>
         <p className="muted">Planificación y revisión</p>
         <UsageBar usage={effectiveUsage?.antigravity} label="Presupuesto local Antigravity" tokenLevel={chatSettings?.tokenLevel} isRunning={isRunning} />
-        <p className="muted mono-inline">Costo estimado: ${(effectiveUsage?.antigravity?.costUsd ?? 0).toFixed(4)} USD</p>
+        <p className="muted mono-inline">{effectiveUsage?.antigravity?.usdPer1kTokens > 0 ? `Costo estimado: ${(effectiveUsage?.antigravity?.costUsd ?? 0).toFixed(4)} USD` : 'Costo: sin tarifa verificada'}</p>
       </article>
 
       <article className="team-card">
@@ -81,7 +81,7 @@ export default function ActiveTeamPanel({
         </div>
         <p className="muted">Orquestación, revisión e implementación</p>
         <UsageBar usage={effectiveUsage?.claude} label="Presupuesto local Claude" tokenLevel={chatSettings?.tokenLevel} isRunning={isRunning} />
-        <p className="muted mono-inline">Costo estimado: ${(effectiveUsage?.claude?.costUsd ?? 0).toFixed(4)} USD</p>
+        <p className="muted mono-inline">{effectiveUsage?.claude?.usdPer1kTokens > 0 ? `Costo estimado: ${(effectiveUsage?.claude?.costUsd ?? 0).toFixed(4)} USD` : 'Costo: sin tarifa verificada'}</p>
       </article>
 
       <article className="team-card">

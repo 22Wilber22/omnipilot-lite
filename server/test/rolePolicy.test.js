@@ -11,14 +11,17 @@ const plan = {
 };
 
 describe('applyFixedRoles', () => {
-  it('con todo en auto no cambia el plan', () => {
-    expect(applyFixedRoles(plan, DEFAULT_ROLES)).toEqual(plan);
+  it('automático usa el agente por defecto del rol (Antigravity)', () => {
+    const out = applyFixedRoles(plan, DEFAULT_ROLES);
+    expect(out.steps[0].agent).toBe('antigravity');
+    expect(out.steps[1].agent).toBe('antigravity');
+    expect(out.steps[2].agent).toBe('local-verifier');
   });
 
   it('un rol fijo reasigna sus pasos y deja los demás', () => {
     const out = applyFixedRoles(plan, { ...DEFAULT_ROLES, implement: 'antigravity' });
     expect(out.steps[1].agent).toBe('antigravity');
-    expect(out.steps[0].agent).toBe('claude');
+    expect(out.steps[0].agent).toBe('antigravity');
     expect(out.steps[2].agent).toBe('local-verifier');
   });
 

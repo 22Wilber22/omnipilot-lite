@@ -1,0 +1,35 @@
+import { isProtectedPath } from '../security/protectedPaths.js';
+
+// Decide qué hacer con un intento de auto-mejora. Nunca mergea: el máximo es ready_for_review.
+// decision: 'retry' (reintentar con feedback), 'reject' (descartar), 'ready_for_review' (esperar a una persona).
+export function evaluateCandidate({ changedFiles = [], runCompleted = false, errorText = '', attempt = 1, maxAttempts = 2, maxFiles = 5 } = {}) {
+  const protectedHits = changedFiles.filter(isProtectedPath);
+  if (protectedHits.length) {
+    return { decision: 'reject', reasons: [`zona_protegida: ${protectedHits.join(', ')}`] };
+  }
+  if (changedFiles.length > maxFiles) {
+    return { decision: 'reject', reasons: [`demasiados archivos (${changedFiles.length} > ${maxFiles})`] };
+  }
+  if (!runCompleted) {
+    const reason = errorText || 'la ejecución no terminó bien';
+    return attempt < maxAttempts
+      ? { decision: 'retry', reasons: [reason] }
+      : { decision: 'reject', reasons: [`agotados ${maxAttempts} intentos: ${reason}`] };
+  }
+  if (changedFiles.length === 0) {
+    return attempt < maxAttempts
+      ? { decision: 'retry', reasons: ['sin cambios en el repositorio'] }
+      : { decision: 'reject', reasons: ['sin cambios tras agotar los intentos'] };
+  }
+  return { decision: 'ready_for_review', reasons: [`${changedFiles.length} archivo(s), pruebas aprobadas`] };
+}
+
+// Lista los archivos de un diff unificado (líneas "diff --git a/x b/x").
+export function changedFilesFromPatch(patch = '') {
+  const files = new Set();
+  for (const line of String(patch).split('\n')) {
+    const match = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
+    if (match) files.add(match[2]);
+  }
+  return [...files];
+}
