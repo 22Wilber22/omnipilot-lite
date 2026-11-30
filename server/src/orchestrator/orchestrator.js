@@ -11,6 +11,7 @@ import { resolveSafeWorkspacePath, initGitWorkspace, commitBaseline, captureGitP
 import { redact } from '../security/runArtifacts.js';
 import { copyLocalProject, isExcludedProjectPath, captureAcceptanceManifest, verifyAcceptanceManifest } from '../projects/localProjects.js';
 import { claudeConnector } from '../connectors/claudeConnector.js';
+import { DEFAULT_USAGE_LEVELS } from './usageLevels.js';
 import { createUsageState, applyUsageSnapshot, recordProviderUsage, isBudgetExceeded, isUsdBudgetExceeded, parseBudgetUsd, usageSnapshot } from '../metrics/usageTracker.js';
 import { normalizeActiveSkillIds, buildSkillRulesForRole, buildOddDelegation } from './oddSkills.js';
 import { buildAgentFailure } from './failureEvidence.js';
@@ -411,6 +412,7 @@ async function runDemoFlow({ run, workspace, runner, logEvent, recordStep, recor
 
 function buildSettingsSnapshot(providerSettings, usage) {
   return Object.freeze({
+    usageLevels: Object.freeze({ ...DEFAULT_USAGE_LEVELS, ...(providerSettings?.usageLevels ?? {}) }),
     providers: Object.freeze({
       codex: Object.freeze({
         enabled: providerSettings?.providers?.codex?.enabled !== false,

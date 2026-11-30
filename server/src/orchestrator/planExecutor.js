@@ -2,6 +2,9 @@ import { mkdir, writeFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { canAgentRun } from './router.js';
+import { sharedInstructionsBlock } from './sharedInstructions.js';
+import { buildSkillRulesForRole } from './oddSkills.js';
+import { usageLevelToEffort, stepTimeoutForLevel } from './usageLevels.js';
 import { initGitWorkspace, commitBaseline, captureGitPatch, getGitStatus } from '../security/workspaceGuard.js';
 import { isAllowedAcceptanceScript, isExcludedProjectPath, verifyAcceptanceManifest } from '../projects/localProjects.js';
 import { redact } from '../security/runArtifacts.js';
@@ -70,7 +73,9 @@ export function topologicalSortSteps(steps = []) {
   return ordered;
 }
 
-export function buildStepPrompt(step, dependencyOutputs = {}) {
+const WRITE_ROLES = new Set(['implement', 'fix']);
+
+export function buildStepPrompt(step, dependencyOutputs = {}, { skillRules = [] } = {}) {
   const depEntries = (step.depends_on || []).map(depId => ({
     stepId: depId,
     summary: sanitizeText(dependencyOutputs[depId] || '', 1200),
@@ -79,8 +84,16 @@ export function buildStepPrompt(step, dependencyOutputs = {}) {
     ? step.inputs.map(i => sanitizeText(i, 200)).join(', ')
     : 'ninguno';
 
+  const skillBlock = Array.isArray(skillRules) && skillRules.length
+    ? `Reglas de skills activas:\n${skillRules.map(r => `- ${r}`).join('\n')}`
+    : '';
   return [
+    sharedInstructionsBlock(),
+    skillBlock,
     `Rol asignado: ${step.role} (agente: ${step.agent}).`,
+    WRITE_ROLES.has(step.role)
+      ? 'Tu directorio de trabajo ya es la copia del proyecto. Edita los archivos dentro de ese directorio. No crees copias ni escribas en otras rutas (por ejemplo /tmp).'
+      : '',
     `Tarea: ${step.task}`,
     `Entradas declaradas: ${inputsList}`,
     step.expected_output ? `Salida esperada: ${step.expected_output}` : '',
@@ -197,20 +210,25 @@ export async function executePlan({
         }
 
         const before = await getGitStatus(workspace, { runner, signal: run.controller.signal });
-        const prompt = buildStepPrompt(step, dependencyOutputs);
+        const prompt = buildStepPrompt(step, dependencyOutputs, { skillRules: buildSkillRulesForRole(run.memory?.skills, step.role, { goal: run.goal }) });
+        const readerLevel = settingsSnapshot?.usageLevels?.[reader];
+        const effort = usageLevelToEffort(readerLevel) ?? undefined;
+        const readerTimeoutMs = stepTimeoutForLevel(readerLevel, stepTimeoutMs);
         const res = reader === 'claude'
           ? await claude.run(prompt, {
             workspace,
             sandbox: 'read-only',
+            effort,
             model: step.model ?? null,
-            timeoutMs: stepTimeoutMs,
+            timeoutMs: readerTimeoutMs,
             signal: run.controller.signal,
           })
           : await antigravity.run(prompt, {
             workspace,
             mode: 'plan',
+            effort,
             model: step.model ?? null,
-            timeoutMs: stepTimeoutMs,
+            timeoutMs: readerTimeoutMs,
             signal: run.controller.signal,
           });
         recordProviderUsage(run.usage, reader, res.usage?.totalTokens ?? null);
@@ -254,16 +272,19 @@ export async function executePlan({
         }
 
         const before = await getGitStatus(workspace, { runner, signal: run.controller.signal });
-        const prompt = buildStepPrompt(step, dependencyOutputs);
+        const prompt = buildStepPrompt(step, dependencyOutputs, { skillRules: buildSkillRulesForRole(run.memory?.skills, step.role, { goal: run.goal }) });
         const writerConnector = writer === 'claude' ? claude : (writer === 'codex-2' ? codex2 : codex);
         if (!writerConnector) {
           throw new Error(`Conector no disponible para ${writer}`);
         }
+        const writerLevel = settingsSnapshot?.usageLevels?.[writer];
+        const effort = usageLevelToEffort(writerLevel) ?? undefined;
         const res = await writerConnector.run(prompt, {
           workspace,
           sandbox: 'workspace-write',
+          effort,
           model: step.model ?? null,
-          timeoutMs: stepTimeoutMs,
+          timeoutMs: stepTimeoutForLevel(writerLevel, stepTimeoutMs),
           signal: run.controller.signal,
         });
         recordProviderUsage(run.usage, writer === 'codex-2' ? 'codex' : writer, res.usage?.totalTokens ?? null);
@@ -280,7 +301,7 @@ export async function executePlan({
         if (after.raw === before.raw || !String(patch || '').trim()) {
           artifact.status = 'failed';
           artifact.error = 'sin_cambios';
-          artifact.summary = 'El paso de escritura no modificó ningún archivo.';
+          artifact.summary = `El paso de escritura no modificó ningún archivo. Respuesta del agente: ${sanitizeText(res.output || res.untrustedResponse || 'sin respuesta', 400)}`;
           artifact.endedAt = new Date().toISOString();
           await writeStepArtifact(stepsDir, step.id, artifact);
           await logEvent('step.failed', `Paso ${step.id} fallido: sin_cambios`, {

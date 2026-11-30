@@ -1,3 +1,4 @@
+import { sharedInstructionsBlock } from './sharedInstructions.js';
 import { z } from 'zod';
 
 const MAX_HISTORY_MESSAGES = 6;
@@ -236,6 +237,7 @@ function buildChatPrompt(text, history, wantsPlan, project = null, { tokenLevel 
     ? `Proyecto seleccionado: ${project.name} (script de aceptación: ${project.acceptance || 'ninguno'}). No pidas seleccionar proyecto; trabaja sobre este.`
     : 'No hay proyecto seleccionado. Si la tarea toca código, usa intent "needs-project" y pide seleccionar proyecto.';
   return [
+    sharedInstructionsBlock(),
     'Eres el Orquestador de OmniPilot Lite: recibes tareas del usuario, las divides en pasos y las asignas a agentes.',
     modeRule,
     orchestratorRole,
@@ -365,7 +367,7 @@ export async function runOrchestratorChat({
   const tryClaude = async () => {
     // Solo se pasa un modelo que sea de Claude; un modelo de Antigravity no se envía al CLI de Claude.
     const claudeModel = provider === 'claude' && /^claude[\w.:/-]*$/i.test(String(model ?? '')) ? model : null;
-    const res = await claude.run(prompt, { workspace: projectPath, model: claudeModel, timeoutMs: CHAT_TIMEOUT_MS });
+    const res = await claude.run(prompt, { workspace: projectPath, model: claudeModel, effort, timeoutMs: CHAT_TIMEOUT_MS });
     if (!res.ok) {
       const quota = isQuotaFailure(res);
       const errorCause = res.timedOut ? 'timeout' : 'provider-unavailable';
