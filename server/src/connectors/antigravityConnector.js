@@ -31,7 +31,9 @@ export function buildAntigravityArgs({ prompt, effort, model, mode = 'plan' } = 
     '--mode', safeMode,
     '--sandbox',
   ];
-  if (['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) args.push('--effort', effort);
+  // La CLI rechaza --effort junto con un modelo que ya trae el nivel en su nombre (p. ej. gemini-4-neon-medium).
+  const modelHasEffort = typeof model === 'string' && /-(low|medium|high|xhigh|max)$/.test(model.trim());
+  if (!modelHasEffort && ['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) args.push('--effort', effort);
   if (typeof model === 'string' && /^[a-zA-Z0-9._:/-]+$/.test(model.trim())) {
     args.push('--model', model.trim());
   }
