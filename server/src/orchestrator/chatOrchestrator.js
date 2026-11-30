@@ -219,7 +219,10 @@ export function buildBoundedChatContext(messages = []) {
     : [{ role: recent[0]?.role ?? 'user', text: String(recent[0]?.text ?? '').slice(0, 1000) }];
 }
 
-function buildChatPrompt(text, history, wantsPlan, project = null, { tokenLevel = 'low', availableModels = {}, roles = DEFAULT_ROLES } = {}) {
+function buildChatPrompt(text, history, wantsPlan, project = null, { tokenLevel = 'low', availableModels = {}, roles = DEFAULT_ROLES, answerOnly = false } = {}) {
+  const answerRule = answerOnly
+    ? 'El mensaje es una pregunta: responde en "reply" con intent "chat" y plan null. No propongas plan ni ejecución.'
+    : '';
   const fixedRoleRules = ORCHESTRATOR_ROLES
     .filter(role => roles?.[role] && roles[role] !== 'auto')
     .map(role => `- ${role}: usa obligatoriamente ${roles[role]} (lo eligió el usuario en Ajustes).`);
@@ -244,6 +247,7 @@ function buildChatPrompt(text, history, wantsPlan, project = null, { tokenLevel 
     sharedInstructionsBlock(),
     'Eres el Orquestador de OmniPilot Lite: recibes tareas del usuario, las divides en pasos y las asignas a agentes.',
     modeRule,
+    answerRule,
     orchestratorRole,
     projectRule,
     'Reparto de agentes (obligatorio en "plan.steps"):',
@@ -273,6 +277,7 @@ function buildChatPrompt(text, history, wantsPlan, project = null, { tokenLevel 
 
 export async function runOrchestratorChat({
   provider = 'auto',
+  answerOnly = false,
   model = null,
   style = 'fast',
   messages = [],
@@ -289,7 +294,7 @@ export async function runOrchestratorChat({
   workspace = process.cwd(),
   projectPath = null,
 }) {
-  const parseOptions = { tokenLevel: resolveTokenLevel(tokenLevel), availableModels, roles };
+  const parseOptions = { tokenLevel: resolveTokenLevel(tokenLevel), availableModels, roles, answerOnly };
   const projectContext = project && project.name
     ? { name: String(project.name).slice(0, 120), acceptance: project.acceptance ? String(project.acceptance).slice(0, 40) : null }
     : null;
