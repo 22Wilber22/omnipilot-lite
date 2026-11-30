@@ -34,7 +34,7 @@ export default function ActiveTeamPanel({
     antigravity: 'Antigravity',
     claude: 'Claude',
   }[chatSettings?.chatProvider] || 'Automático';
-  const tokenLevelLabel = `Nivel: ${formatTokenLevel(chatSettings?.tokenLevel)}`;
+  const tokenLevelLabel = `Ajuste de tokens: ${formatTokenLevel(chatSettings?.tokenLevel)}`;
 
   return (
     <div className="team-list">
