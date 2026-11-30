@@ -337,7 +337,7 @@ export default function ChatWorkspace({
                     {' · '}
                     Claude — Tokens usados: {claudeTokensText}
                     {effectiveUsage?.claude?.budget ? ` / Límite: ${effectiveUsage.claude.budget.toLocaleString()} (informativo)` : ''}
-                    {` · Nivel: ${tokenLevelName}`}
+                    {` · Ajuste de tokens: ${tokenLevelName}`}
                   </dd>
                 </div>
                 <div><dt>Estado final</dt><dd>{resultLabel}</dd></div>
