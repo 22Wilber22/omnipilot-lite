@@ -75,7 +75,7 @@ async function attemptTask(task, attempt, feedback) {
   });
   // Plan explícito: pasa por el ejecutor real (implementación, revisión y verificación fija).
   const plan = task.plan ?? {
-    goal,
+    goal: goal.slice(0, 200),
     acceptance: task.acceptance || 'build',
     risks: [],
     steps: [
