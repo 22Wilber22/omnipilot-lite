@@ -4,6 +4,13 @@ import RoleSelect from './RoleSelect.jsx';
 import SkillCard from './SkillCard.jsx';
 import { StatusBadge } from './UiPrimitives.jsx';
 
+const ROLE_AGENT_OPTIONS = [
+  { value: 'auto', label: 'Automático (el orquestador elige)' },
+  { value: 'antigravity', label: 'Antigravity' },
+  { value: 'codex', label: 'Codex' },
+  { value: 'claude', label: 'Claude' },
+];
+
 const NEXT_STATUS = {
   suggested: 'installed',
   installed: 'active',
@@ -173,37 +180,30 @@ export default function SettingsDrawer({
                 id="role-plan"
                 label="Planificación"
                 value={roles.plan}
-                onChange={v => setRoles(r => ({ ...r, plan: v }))}
-                options={[
-                  { value: 'antigravity', label: 'Antigravity' },
-                  { value: 'codex', label: 'Codex' },
-                ]}
+                onChange={v => onUpdateChatSettings({ roles: { plan: v } })}
+                options={ROLE_AGENT_OPTIONS}
                 note={diagnostics && !agyOk ? 'Antigravity no detectado aún (hará fallback si no está disponible).' : ''}
               />
               <RoleSelect
                 id="role-implement"
                 label="Implementación"
                 value={roles.implement}
-                onChange={v => setRoles(r => ({ ...r, implement: v }))}
-                options={[{ value: 'codex', label: 'Codex' }]}
-                note="Antigravity solo opera en modo lectura (--mode plan)."
+                onChange={v => onUpdateChatSettings({ roles: { implement: v } })}
+                options={ROLE_AGENT_OPTIONS}
               />
               <RoleSelect
                 id="role-review"
                 label="Revisión"
                 value={roles.review}
-                onChange={v => setRoles(r => ({ ...r, review: v }))}
-                options={[
-                  { value: 'antigravity', label: 'Antigravity' },
-                  { value: 'codex-readonly', label: 'Codex (solo lectura)' },
-                ]}
+                onChange={v => onUpdateChatSettings({ roles: { review: v } })}
+                options={ROLE_AGENT_OPTIONS}
               />
               <RoleSelect
                 id="role-fix"
                 label="Corrección"
                 value={roles.fix}
-                onChange={v => setRoles(r => ({ ...r, fix: v }))}
-                options={[{ value: 'codex', label: 'Codex' }]}
+                onChange={v => onUpdateChatSettings({ roles: { fix: v } })}
+                options={ROLE_AGENT_OPTIONS}
               />
               <RoleSelect
                 id="role-verify"
@@ -212,7 +212,7 @@ export default function SettingsDrawer({
               />
             </div>
             <p className="muted" style={{ marginTop: 10 }}>
-              La aplicación de estos roles a futuras ejecuciones se conectará al backend en el siguiente sprint.
+              Automático: el orquestador elige el agente de cada paso. Si eliges un agente, todos los pasos de ese rol lo usan.
             </p>
           </section>
 

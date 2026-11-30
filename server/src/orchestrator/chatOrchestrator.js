@@ -1,4 +1,5 @@
 import { sharedInstructionsBlock } from './sharedInstructions.js';
+import { ORCHESTRATOR_ROLES, DEFAULT_ROLES, applyFixedRoles } from './rolePolicy.js';
 import { z } from 'zod';
 
 const MAX_HISTORY_MESSAGES = 6;
@@ -31,10 +32,10 @@ export const orchestratorReplySchema = z.object({
 
 // Reparto de trabajo: cada agente tiene un único rol permitido.
 export const PLAN_ROLE_AGENTS = {
-  plan: ['antigravity', 'claude'],
-  review: ['antigravity', 'claude'],
-  implement: ['codex', 'codex-2', 'claude'],
-  fix: ['codex', 'codex-2', 'claude'],
+  plan: ['antigravity', 'codex', 'claude'],
+  review: ['antigravity', 'codex', 'claude'],
+  implement: ['antigravity', 'codex', 'codex-2', 'claude'],
+  fix: ['antigravity', 'codex', 'codex-2', 'claude'],
   verify: ['local-verifier'],
 };
 // Si el mensaje nombra una IA concreta ("pregúntale a Claude…", "con gemini…"), esa IA atiende el mensaje:
@@ -106,7 +107,7 @@ export function sanitizeInventedControls(text) {
     .trim();
 }
 
-export function parseStructuredOrchestratorReply(raw, fallbackType = 'chat', { tokenLevel = 'low', availableModels = {} } = {}) {
+export function parseStructuredOrchestratorReply(raw, fallbackType = 'chat', { tokenLevel = 'low', availableModels = {}, roles = DEFAULT_ROLES } = {}) {
   const level = TOKEN_LEVELS[resolveTokenLevel(tokenLevel)];
   const str = String(raw ?? '').trim();
   if (!str) return null;
@@ -133,7 +134,7 @@ export function parseStructuredOrchestratorReply(raw, fallbackType = 'chat', { t
       type,
       intent: parsed.intent,
       actions: [...new Set(parsed.actions)],
-      plan: validatePlan(parsed.plan, { maxSteps: level.maxSteps, availableModels }),
+      plan: validatePlan(applyFixedRoles(parsed.plan, roles), { maxSteps: level.maxSteps, availableModels }),
     };
   }
 
@@ -218,7 +219,10 @@ export function buildBoundedChatContext(messages = []) {
     : [{ role: recent[0]?.role ?? 'user', text: String(recent[0]?.text ?? '').slice(0, 1000) }];
 }
 
-function buildChatPrompt(text, history, wantsPlan, project = null, { tokenLevel = 'low', availableModels = {} } = {}) {
+function buildChatPrompt(text, history, wantsPlan, project = null, { tokenLevel = 'low', availableModels = {}, roles = DEFAULT_ROLES } = {}) {
+  const fixedRoleRules = ORCHESTRATOR_ROLES
+    .filter(role => roles?.[role] && roles[role] !== 'auto')
+    .map(role => `- ${role}: usa obligatoriamente ${roles[role]} (lo eligió el usuario en Ajustes).`);
   const level = TOKEN_LEVELS[resolveTokenLevel(tokenLevel)];
   const modeRule = wantsPlan
     ? `Responde con un plan conceptual breve en español claro (máximo ${level.maxWords} palabras, máximo 2 párrafos, sin Markdown ni asteriscos ni títulos).`
@@ -243,9 +247,11 @@ function buildChatPrompt(text, history, wantsPlan, project = null, { tokenLevel 
     orchestratorRole,
     projectRule,
     'Reparto de agentes (obligatorio en "plan.steps"):',
-    '- plan y review → antigravity o claude (solo lectura).',
-    '- implement y fix → codex, codex-2 (segunda cuenta de Codex, si el usuario la pide) o claude (en copia temporal).',
+    '- plan y review → antigravity (preferido). Usa claude solo si antigravity no sirve para la tarea.',
+    '- implement y fix → antigravity (preferido por ahora, modelo Neon), codex, codex-2 (segunda cuenta de Codex, si el usuario la pide) o claude solo si los demás no sirven (en copia temporal).',
     '- verify → local-verifier (solo ejecuta el script de aceptación permitido).',
+    'Reparte el trabajo entre agentes para ahorrar tokens: no pongas todos los pasos en claude. Claude queda como respaldo.',
+    ...fixedRoleRules,
     'Los agentes no se hablan entre sí: cada paso recibe la salida de los pasos de "depends_on" a través de ti. Respeta el límite de pasos indicado arriba.',
     'Reglas estrictas de interfaz:',
     '- Nunca menciones "modo ejecución", "selector de modo", "cambiar modo" ni controles inexistentes.',
@@ -275,6 +281,7 @@ export async function runOrchestratorChat({
   project = null,
   tokenLevel = 'low',
   availableModels = {},
+  roles = DEFAULT_ROLES,
   codex,
   antigravity,
   claude,
@@ -282,7 +289,7 @@ export async function runOrchestratorChat({
   workspace = process.cwd(),
   projectPath = null,
 }) {
-  const parseOptions = { tokenLevel: resolveTokenLevel(tokenLevel), availableModels };
+  const parseOptions = { tokenLevel: resolveTokenLevel(tokenLevel), availableModels, roles };
   const projectContext = project && project.name
     ? { name: String(project.name).slice(0, 120), acceptance: project.acceptance ? String(project.acceptance).slice(0, 40) : null }
     : null;

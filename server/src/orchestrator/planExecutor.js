@@ -6,6 +6,7 @@ import { sharedInstructionsBlock } from './sharedInstructions.js';
 import { buildSkillRulesForRole } from './oddSkills.js';
 import { usageLevelToEffort, stepTimeoutForLevel } from './usageLevels.js';
 import { initGitWorkspace, commitBaseline, captureGitPatch, getGitStatus } from '../security/workspaceGuard.js';
+import { isProtectedPath } from '../security/protectedPaths.js';
 import { isAllowedAcceptanceScript, isExcludedProjectPath, verifyAcceptanceManifest } from '../projects/localProjects.js';
 import { redact } from '../security/runArtifacts.js';
 import { recordProviderUsage, isUsdBudgetExceeded, usageSnapshot } from '../metrics/usageTracker.js';
@@ -74,6 +75,8 @@ export function topologicalSortSteps(steps = []) {
 }
 
 const WRITE_ROLES = new Set(['implement', 'fix']);
+// Modelo de Antigravity para programar mientras Neon sea la opción por defecto.
+const ANTIGRAVITY_CODING_MODEL = 'gemini-4-neon-medium';
 
 export function buildStepPrompt(step, dependencyOutputs = {}, { skillRules = [] } = {}) {
   const depEntries = (step.depends_on || []).map(depId => ({
@@ -185,7 +188,7 @@ export async function executePlan({
       }
 
       if (step.role === 'plan' || step.role === 'review') {
-        const reader = step.agent === 'claude' ? 'claude' : 'antigravity';
+        const reader = step.agent === 'claude' ? 'claude' : (step.agent === 'codex' ? 'codex' : 'antigravity');
         if (settingsSnapshot?.providers?.[reader]?.enabled === false) {
           const msg = `Proveedor deshabilitado en configuración: ${reader}`;
           artifact.status = 'failed';
@@ -223,6 +226,15 @@ export async function executePlan({
             timeoutMs: readerTimeoutMs,
             signal: run.controller.signal,
           })
+          : reader === 'codex'
+          ? await codex.run(prompt, {
+            workspace,
+            sandbox: 'read-only',
+            effort,
+            model: step.model ?? null,
+            timeoutMs: readerTimeoutMs,
+            signal: run.controller.signal,
+          })
           : await antigravity.run(prompt, {
             workspace,
             mode: 'plan',
@@ -243,9 +255,10 @@ export async function executePlan({
         }
         artifact.status = 'completed';
         artifact.summary = sanitizeText(res.untrustedResponse || res.output || 'ok', 1200);
-        artifact.files = after.files;
+        artifact.files = after.files.filter(file => !before.files.includes(file));
       } else if (step.role === 'implement' || step.role === 'fix') {
-        const writer = step.agent === 'claude' ? 'claude' : (step.agent === 'codex-2' ? 'codex-2' : 'codex');
+        const writer = step.agent === 'claude' ? 'claude' : (step.agent === 'antigravity' ? 'antigravity' : (step.agent === 'codex-2' ? 'codex-2' : 'codex'));
+        const writePermission = writer === 'antigravity' ? 'accept-edits' : 'workspace-write';
         const settingsKey = writer === 'codex-2' ? 'codex' : writer;
         if (settingsSnapshot?.providers?.[settingsKey]?.enabled === false) {
           const msg = `Proveedor deshabilitado en configuración: ${writer}`;
@@ -258,7 +271,7 @@ export async function executePlan({
           throw new Error(msg);
         }
         const reqCap = step.role === 'fix' ? 'fix' : 'code-write';
-        if (!canAgentRun(writer, reqCap, 'workspace-write', agentRegistry)) {
+        if (!canAgentRun(writer, reqCap, writePermission, agentRegistry)) {
           artifact.status = 'failed';
           artifact.error = 'agent_not_permitted';
           artifact.endedAt = new Date().toISOString();
@@ -268,22 +281,22 @@ export async function executePlan({
             agent: step.agent,
             reason: 'agent_not_permitted',
           });
-          throw new Error(`Agente no permitido: ${writer} (${reqCap} / workspace-write)`);
+          throw new Error(`Agente no permitido: ${writer} (${reqCap} / ${writePermission})`);
         }
 
         const before = await getGitStatus(workspace, { runner, signal: run.controller.signal });
         const prompt = buildStepPrompt(step, dependencyOutputs, { skillRules: buildSkillRulesForRole(run.memory?.skills, step.role, { goal: run.goal }) });
-        const writerConnector = writer === 'claude' ? claude : (writer === 'codex-2' ? codex2 : codex);
+        const writerConnector = writer === 'claude' ? claude : (writer === 'antigravity' ? antigravity : (writer === 'codex-2' ? codex2 : codex));
         if (!writerConnector) {
           throw new Error(`Conector no disponible para ${writer}`);
         }
         const writerLevel = settingsSnapshot?.usageLevels?.[writer];
         const effort = usageLevelToEffort(writerLevel) ?? undefined;
+        const writeOptions = writer === 'antigravity'
+          ? { workspace, mode: 'accept-edits', effort, model: step.model ?? ANTIGRAVITY_CODING_MODEL }
+          : { workspace, sandbox: 'workspace-write', effort, model: step.model ?? null };
         const res = await writerConnector.run(prompt, {
-          workspace,
-          sandbox: 'workspace-write',
-          effort,
-          model: step.model ?? null,
+          ...writeOptions,
           timeoutMs: stepTimeoutForLevel(writerLevel, stepTimeoutMs),
           signal: run.controller.signal,
         });
@@ -296,6 +309,22 @@ export async function executePlan({
         const after = await getGitStatus(workspace, { runner, signal: run.controller.signal });
         if (after.files.some(isExcludedProjectPath)) {
           throw new Error('El agente creó un archivo excluido o sensible');
+        }
+        const touchedProtected = after.files.filter(isProtectedPath);
+        if (touchedProtected.length) {
+          artifact.status = 'failed';
+          artifact.error = 'zona_protegida';
+          artifact.files = after.files;
+          artifact.summary = `El paso modificó zonas protegidas: ${touchedProtected.join(', ')}`;
+          artifact.endedAt = new Date().toISOString();
+          await writeStepArtifact(stepsDir, step.id, artifact);
+          await logEvent('step.failed', `Paso ${step.id} fallido: zona_protegida`, {
+            step: step.id,
+            agent: step.agent,
+            reason: 'zona_protegida',
+            files: touchedProtected,
+          });
+          throw new Error(`zona_protegida: ${touchedProtected.join(', ')}`);
         }
         const patch = await captureGitPatch(workspace, { runner, signal: run.controller.signal });
         if (after.raw === before.raw || !String(patch || '').trim()) {

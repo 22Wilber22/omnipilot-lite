@@ -30,7 +30,7 @@ describe('Claude con acceso de escritura en la copia', () => {
     expect(called).toBe(false);
   });
 
-  it('el plan acepta claude para implement y fix, pero no para verify', () => {
+  it('el plan acepta claude y antigravity para implement y fix, pero no para verify', () => {
     const plan = (agent, role) => ({
       goal: 'g', acceptance: 'test', risks: [],
       steps: [
@@ -42,7 +42,8 @@ describe('Claude con acceso de escritura en la copia', () => {
     expect(validatePlan(plan('claude', 'implement'))).not.toBeNull();
     expect(validatePlan(plan('claude', 'fix'))).not.toBeNull();
     expect(validatePlan(plan('claude', 'verify'))).toBeNull();
-    expect(validatePlan(plan('antigravity', 'implement'))).toBeNull();
+    expect(validatePlan(plan('antigravity', 'implement'))).not.toBeNull();
+    expect(validatePlan(plan('antigravity', 'verify'))).toBeNull();
   });
 
   it('el router permite a claude escribir en copia y leer, pero no ejecutar comandos', () => {

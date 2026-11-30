@@ -22,6 +22,7 @@ const DEFAULT_PROVIDERS = Object.freeze({
 });
 
 import { USAGE_LEVELS, USAGE_PROVIDERS, DEFAULT_USAGE_LEVELS } from '../orchestrator/usageLevels.js';
+import { ORCHESTRATOR_ROLES, ROLE_AGENT_CHOICES, DEFAULT_ROLES } from '../orchestrator/rolePolicy.js';
 
 export const settingsSchema = z.object({
   chatProvider: z.enum(['auto', 'antigravity', 'codex', 'claude']).default('auto'),
@@ -36,6 +37,12 @@ export const settingsSchema = z.object({
     antigravity: { ...DEFAULT_PROVIDERS.antigravity },
   }),
   runBudgetUsd: z.number().finite().gt(0).lte(100).nullable().default(null),
+  roles: z.object({
+    plan: z.enum(ROLE_AGENT_CHOICES).default(DEFAULT_ROLES.plan),
+    review: z.enum(ROLE_AGENT_CHOICES).default(DEFAULT_ROLES.review),
+    implement: z.enum(ROLE_AGENT_CHOICES).default(DEFAULT_ROLES.implement),
+    fix: z.enum(ROLE_AGENT_CHOICES).default(DEFAULT_ROLES.fix),
+  }).default({ ...DEFAULT_ROLES }),
   usageLevels: z.object({
     codex: z.enum(USAGE_LEVELS).default(DEFAULT_USAGE_LEVELS.codex),
     antigravity: z.enum(USAGE_LEVELS).default(DEFAULT_USAGE_LEVELS.antigravity),
@@ -54,6 +61,7 @@ const settingsPatchSchema = z.object({
     antigravity: providerPatchSchema.optional(),
   }).strict().optional(),
   runBudgetUsd: z.number().finite().gt(0).lte(100).nullable().optional(),
+  roles: z.object(Object.fromEntries(ORCHESTRATOR_ROLES.map(id => [id, z.enum(ROLE_AGENT_CHOICES).optional()]))).strict().optional(),
   usageLevels: z.object(Object.fromEntries(USAGE_PROVIDERS.map(id => [id, z.enum(USAGE_LEVELS).optional()]))).strict().optional(),
 }).strict();
 
@@ -68,6 +76,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   },
   runBudgetUsd: null,
   usageLevels: { ...DEFAULT_USAGE_LEVELS },
+  roles: { ...DEFAULT_ROLES },
 });
 
 export function createSettingsStore(filePath) {
@@ -93,6 +102,7 @@ export function createSettingsStore(filePath) {
           antigravity: { ...current.providers.antigravity, ...(validatedPatch.providers?.antigravity ?? {}) },
         },
         usageLevels: { ...current.usageLevels, ...(validatedPatch.usageLevels ?? {}) },
+        roles: { ...current.roles, ...(validatedPatch.roles ?? {}) },
         updatedAt: new Date().toISOString(),
       });
       await mkdir(dirname(filePath), { recursive: true });

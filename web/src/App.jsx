@@ -29,7 +29,6 @@ export default function App() {
   const [token, setToken] = useState('');
   const [mode, setMode] = useState('codex');
   const [composerText, setComposerText] = useState('');
-  const [roles, setRoles] = useState({ plan: 'antigravity', implement: 'codex', review: 'antigravity', fix: 'codex' });
   const [skills, setSkills] = useState(INITIAL_SKILLS);
   const [usageLevels, setUsageLevels] = useState({ codex: 'Medio', antigravity: 'Bajo' });
   const [budgets, setBudgets] = useState({ codex: 40000, antigravity: 20000 });
@@ -52,7 +51,8 @@ export default function App() {
   const [showProjectPicker, setShowProjectPicker] = useState(false);
   const [targetScope, setTargetScope] = useState('');
   const [savedProjectConfig, setSavedProjectConfig] = useState(null);
-  const [chatSettings, setChatSettings] = useState({ chatProvider: 'auto', chatModel: null, chatStyle: 'fast', tokenLevel: 'low', usageLevels: { codex: 'medio', antigravity: 'bajo', claude: 'bajo' } });
+  const [chatSettings, setChatSettings] = useState({ chatProvider: 'auto', chatModel: null, chatStyle: 'fast', tokenLevel: 'low', roles: { plan: 'auto', review: 'auto', implement: 'auto', fix: 'auto' }, usageLevels: { codex: 'medio', antigravity: 'bajo', claude: 'bajo' } });
+  const roles = chatSettings.roles ?? { plan: 'auto', review: 'auto', implement: 'auto', fix: 'auto' };
   const [availableModels, setAvailableModels] = useState({ antigravity: [] });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -254,7 +254,7 @@ export default function App() {
       setError('');
       const res = await apiRequest(token, `/api/conversations/${activeConvId}/messages/${encodeURIComponent(messageId)}/retry`, {
         method: 'POST',
-        body: { orchestratorProvider: roles.plan === 'codex' ? 'codex' : 'antigravity' },
+        body: { orchestratorProvider: roles.plan === 'auto' ? undefined : roles.plan },
       });
       setMessages(res.conversation.messages ?? []);
       setPendingAction(res.conversation.pendingAction ?? null);
@@ -321,7 +321,7 @@ export default function App() {
         body: {
           text,
           intent: 'chat',
-          orchestratorProvider: roles.plan === 'codex' ? 'codex' : 'antigravity',
+          orchestratorProvider: roles.plan === 'auto' ? undefined : roles.plan,
           mode: sourceType === 'local-project' ? 'codex' : mode,
           budgets,
         },
@@ -610,7 +610,6 @@ export default function App() {
         onCheckConnection={() => checkConnection()}
         onDisconnect={handleDisconnect}
         roles={roles}
-        setRoles={setRoles}
         skills={skills}
         setSkills={setSkills}
         usageLevels={usageLevels}
