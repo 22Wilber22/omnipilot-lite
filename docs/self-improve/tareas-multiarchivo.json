@@ -1,0 +1,7 @@
+[
+  {
+    "id": "formatusd",
+    "goal": "Crea web/src/utils/format.js con una función exportada formatUsd(valor) que devuelva el número con 4 decimales y el sufijo ' USD' (por ejemplo 0.5 -> '0.5000 USD'). Úsala en web/src/components/ActiveTeamPanel.jsx donde hoy se muestra el costo estimado. No toques otros archivos.",
+    "acceptance": "build"
+  }
+]
