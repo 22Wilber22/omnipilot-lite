@@ -72,11 +72,10 @@ async function attemptTask(task, attempt, feedback) {
   const conv = await api('POST', '/api/conversations', {
     projectConfig: { sourceType: 'local-project', projectPath: name, acceptanceScript: task.acceptance || 'build' },
   });
-  await api('POST', `/api/conversations/${conv.id}/messages`, { text: `Haz un plan de implementación para: ${goal}`.slice(0, 1200) });
-  const full = await api('GET', `/api/conversations/${conv.id}`);
-  const planMsg = full.messages.findLast(m => m.plan);
-  if (!planMsg) return { name, copy, run: null, error: 'el orquestador no devolvió un plan' };
-  const { run: created } = await api('POST', `/api/conversations/${conv.id}/convert-to-task`, { sourceMessageId: planMsg.id });
+  // Se envía la tarea tal cual, como en la interfaz: el orquestador crea el run con su plan en espera.
+  const sent = await api('POST', `/api/conversations/${conv.id}/messages`, { text: goal.slice(0, 1200) });
+  const created = sent.run;
+  if (!created?.id) return { name, copy, run: null, error: 'el orquestador no creó un plan ejecutable' };
   await api('POST', `/api/runs/${created.id}/approve`, {});
   const run = await waitForRun(created.id);
   let patch = '';
