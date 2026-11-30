@@ -7,7 +7,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { evaluateCandidate, changedFilesFromPatch } from '../server/src/selfimprove/gate.js';
+import { evaluateCandidate, changedFilesFromPatch, scanPatchForSecrets } from '../server/src/selfimprove/gate.js';
+import { appendLedger, verifyLedgerText } from '../server/src/selfimprove/ledger.js';
 
 const exec = promisify(execFile);
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -101,14 +102,19 @@ async function runTask(task) {
     await writeFile(patchFile, result.patch || '', { mode: 0o600 });
     const changedFiles = changedFilesFromPatch(result.patch || '');
     const errorText = result.error || result.run?.error || result.run?.summary || '';
+    const secretHits = scanPatchForSecrets(result.patch || '').length;
     const verdict = evaluateCandidate({
       changedFiles,
       runCompleted: result.run?.status === 'completed',
       errorText,
       attempt,
       maxAttempts: config.maxAttempts,
+      secretHits,
     });
-    records.push({ attempt, runId: result.run?.id ?? null, status: result.run?.status ?? null, changedFiles, verdict, patchFile });
+    const record = { task: task.id, attempt, runId: result.run?.id ?? null, status: result.run?.status ?? null, changedFiles, verdict, patchFile };
+    records.push(record);
+    await mkdir(config.outDir, { recursive: true });
+    await appendLedger(join(config.outDir, 'ledger.jsonl'), record);
     if (verdict.decision !== 'retry') break;
     feedback = errorText || verdict.reasons.join('; ');
   }
@@ -129,6 +135,8 @@ async function main() {
   await mkdir(config.outDir, { recursive: true });
   const out = join(config.outDir, `report-${Date.now()}.json`);
   await writeFile(out, JSON.stringify(report, null, 2), { mode: 0o600 });
+  const ledgerCheck = verifyLedgerText(await readFile(join(config.outDir, 'ledger.jsonl'), 'utf8').catch(() => ''));
+  console.log(`Registro: ${ledgerCheck.ok ? `íntegro (${ledgerCheck.count} entradas)` : `ALTERADO en la línea ${ledgerCheck.brokenAt}`}`);
   console.log(`Reporte: ${out}`);
   console.log('Nada se ha unido a main. Revisa los diffs antes de cualquier merge.');
 }

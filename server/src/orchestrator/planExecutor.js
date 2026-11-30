@@ -5,6 +5,7 @@ import { canAgentRun } from './router.js';
 import { sharedInstructionsBlock } from './sharedInstructions.js';
 import { buildSkillRulesForRole } from './oddSkills.js';
 import { usageLevelToEffort, stepTimeoutForLevel } from './usageLevels.js';
+import { fallbackCandidates, pickReviewer } from './agentFallback.js';
 import { initGitWorkspace, commitBaseline, captureGitPatch, getGitStatus } from '../security/workspaceGuard.js';
 import { isProtectedPath } from '../security/protectedPaths.js';
 import { isAllowedAcceptanceScript, isExcludedProjectPath, verifyAcceptanceManifest } from '../projects/localProjects.js';
@@ -137,6 +138,7 @@ export async function executePlan({
 }) {
   const ordered = topologicalSortSteps(plan.steps);
   const stepsDir = join(dir, 'steps');
+  let lastWriter = null;
 
   await initGitWorkspace(workspace, { runner, signal: run.controller.signal });
   await commitBaseline(workspace, { runner, signal: run.controller.signal });
@@ -188,7 +190,8 @@ export async function executePlan({
       }
 
       if (step.role === 'plan' || step.role === 'review') {
-        const reader = step.agent === 'claude' ? 'claude' : (step.agent === 'codex' ? 'codex' : 'antigravity');
+        const preferredReader = step.agent === 'claude' ? 'claude' : (step.agent === 'codex' ? 'codex' : 'antigravity');
+        const reader = pickReviewer(step.role, preferredReader, lastWriter);
         if (settingsSnapshot?.providers?.[reader]?.enabled === false) {
           const msg = `Proveedor deshabilitado en configuración: ${reader}`;
           artifact.status = 'failed';
@@ -214,36 +217,34 @@ export async function executePlan({
 
         const before = await getGitStatus(workspace, { runner, signal: run.controller.signal });
         const prompt = buildStepPrompt(step, dependencyOutputs, { skillRules: buildSkillRulesForRole(run.memory?.skills, step.role, { goal: run.goal }) });
-        const readerLevel = settingsSnapshot?.usageLevels?.[reader];
-        const effort = usageLevelToEffort(readerLevel) ?? undefined;
-        const readerTimeoutMs = stepTimeoutForLevel(readerLevel, stepTimeoutMs);
-        const res = reader === 'claude'
-          ? await claude.run(prompt, {
-            workspace,
-            sandbox: 'read-only',
-            effort,
-            model: step.model ?? null,
-            timeoutMs: readerTimeoutMs,
-            signal: run.controller.signal,
-          })
-          : reader === 'codex'
-          ? await codex.run(prompt, {
-            workspace,
-            sandbox: 'read-only',
-            effort,
-            model: step.model ?? null,
-            timeoutMs: readerTimeoutMs,
-            signal: run.controller.signal,
-          })
-          : await antigravity.run(prompt, {
-            workspace,
-            mode: 'plan',
-            effort,
-            model: step.model ?? null,
-            timeoutMs: readerTimeoutMs,
-            signal: run.controller.signal,
-          });
-        recordProviderUsage(run.usage, reader, res.usage?.totalTokens ?? null);
+        const callReader = agent => {
+          const level = settingsSnapshot?.usageLevels?.[agent];
+          const effortR = usageLevelToEffort(level) ?? undefined;
+          const timeoutR = stepTimeoutForLevel(level, stepTimeoutMs);
+          const common = { workspace, effort: effortR, model: step.model ?? null, timeoutMs: timeoutR, signal: run.controller.signal };
+          if (agent === 'claude') return claude.run(prompt, { ...common, sandbox: 'read-only' });
+          if (agent === 'codex') return codex.run(prompt, { ...common, sandbox: 'read-only' });
+          return antigravity.run(prompt, { ...common, mode: 'plan' });
+        };
+        let res = null;
+        let usedReader = reader;
+        let readError = null;
+        const readerCandidates = fallbackCandidates(reader, settingsSnapshot?.providers)
+          .filter(agent => canAgentRun(agent, step.role, 'read-only', agentRegistry));
+        for (const candidate of readerCandidates) {
+          try {
+            const r = await callReader(candidate);
+            if (r?.error || r?.ok === false) throw new Error(r.error || 'agente sin respuesta válida');
+            res = r;
+            usedReader = candidate;
+            break;
+          } catch (err) {
+            readError = err;
+            await logEvent('agent.fallback', `Agente ${candidate} falló en ${step.id}: ${err.message}`, { step: step.id, agent: candidate, reason: 'provider_failure' });
+          }
+        }
+        if (!res) throw readError ?? new Error(`Sin agente disponible para ${step.role}`);
+        recordProviderUsage(run.usage, usedReader, res.usage?.totalTokens ?? null);
         await emitUsage();
         await assertWorkspaceSafe();
         const after = await getGitStatus(workspace, { runner, signal: run.controller.signal });
@@ -286,21 +287,40 @@ export async function executePlan({
 
         const before = await getGitStatus(workspace, { runner, signal: run.controller.signal });
         const prompt = buildStepPrompt(step, dependencyOutputs, { skillRules: buildSkillRulesForRole(run.memory?.skills, step.role, { goal: run.goal }) });
-        const writerConnector = writer === 'claude' ? claude : (writer === 'antigravity' ? antigravity : (writer === 'codex-2' ? codex2 : codex));
-        if (!writerConnector) {
-          throw new Error(`Conector no disponible para ${writer}`);
+        const callWriter = agent => {
+          const connector = agent === 'claude' ? claude : (agent === 'antigravity' ? antigravity : (agent === 'codex-2' ? codex2 : codex));
+          if (!connector) throw new Error(`Conector no disponible para ${agent}`);
+          const level = settingsSnapshot?.usageLevels?.[agent];
+          const effortW = usageLevelToEffort(level) ?? undefined;
+          const opts = agent === 'antigravity'
+            ? { workspace, mode: 'accept-edits', effort: effortW, model: step.model ?? ANTIGRAVITY_CODING_MODEL }
+            : { workspace, sandbox: 'workspace-write', effort: effortW, model: step.model ?? null };
+          return connector.run(prompt, { ...opts, timeoutMs: stepTimeoutForLevel(level, stepTimeoutMs), signal: run.controller.signal });
+        };
+        let res = null;
+        let usedWriter = writer;
+        let writeError = null;
+        const writerCandidates = writer === 'codex-2'
+          ? [writer]
+          : fallbackCandidates(writer, settingsSnapshot?.providers).filter(agent => canAgentRun(agent, reqCap, writePermission, agentRegistry));
+        for (const candidate of writerCandidates) {
+          try {
+            const r = await callWriter(candidate);
+            if (r?.error || r?.ok === false) throw new Error(r.error || 'agente sin respuesta válida');
+            res = r;
+            usedWriter = candidate;
+            break;
+          } catch (err) {
+            writeError = err;
+            const current = await getGitStatus(workspace, { runner, signal: run.controller.signal });
+            // Si el agente ya tocó archivos, no se cambia de agente: el estado quedaría mezclado.
+            if (current.raw !== before.raw) throw err;
+            await logEvent('agent.fallback', `Agente ${candidate} falló en ${step.id}: ${err.message}`, { step: step.id, agent: candidate, reason: 'provider_failure' });
+          }
         }
-        const writerLevel = settingsSnapshot?.usageLevels?.[writer];
-        const effort = usageLevelToEffort(writerLevel) ?? undefined;
-        const writeOptions = writer === 'antigravity'
-          ? { workspace, mode: 'accept-edits', effort, model: step.model ?? ANTIGRAVITY_CODING_MODEL }
-          : { workspace, sandbox: 'workspace-write', effort, model: step.model ?? null };
-        const res = await writerConnector.run(prompt, {
-          ...writeOptions,
-          timeoutMs: stepTimeoutForLevel(writerLevel, stepTimeoutMs),
-          signal: run.controller.signal,
-        });
-        recordProviderUsage(run.usage, writer === 'codex-2' ? 'codex' : writer, res.usage?.totalTokens ?? null);
+        if (!res) throw writeError ?? new Error(`Sin agente disponible para ${step.role}`);
+        recordProviderUsage(run.usage, usedWriter === 'codex-2' ? 'codex' : usedWriter, res.usage?.totalTokens ?? null);
+        lastWriter = usedWriter === 'codex-2' ? 'codex' : usedWriter;
         await emitUsage();
         if (!res.ok) {
           throw new Error(sanitizeText(res.error || res.stderr || 'Fallo en implementación', 400, { fromEnd: true }));
