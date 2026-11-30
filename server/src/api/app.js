@@ -9,7 +9,7 @@ import { antigravityConnector } from '../connectors/antigravityConnector.js';
 import { claudeConnector } from '../connectors/claudeConnector.js';
 import { createConversationStore } from '../memory/conversationStore.js';
 import { createSettingsStore } from '../memory/settingsStore.js';
-import { classifyMessage } from '../orchestrator/messageClassifier.js';
+import { classifyMessage, isInformationQuestion } from '../orchestrator/messageClassifier.js';
 import {
   runOrchestratorChat,
   detectRequestedProvider,
@@ -397,7 +397,7 @@ export function createApp({
       const provider = requested || req.body?.orchestratorProvider || saved.chatProvider || 'auto';
       const chatRes = await runOrchestratorChat({
         provider,
-        answerOnly: classifyMessage(text) === 'question',
+        answerOnly: isInformationQuestion(text),
         projectPath: chatProjectFolder(conv, projectsRoot),
         model: requested && requested !== saved.chatProvider ? null : saved.chatModel,
         style: saved.chatStyle,
@@ -432,10 +432,10 @@ export function createApp({
         type: chatRes.type,
         text: chatRes.text,
         actions: chatRes.actions,
-        plan: (classifyMessage(text) === 'question' ? undefined : chatRes.plan) ?? undefined,
+        plan: (isInformationQuestion(text) ? undefined : chatRes.plan) ?? undefined,
         provider: chatRes.provider ?? undefined,
       });
-      if (classifyMessage(text) !== 'question' && offersPlanOrExecution(chatRes.text)) {
+      if (!isInformationQuestion(text) && offersPlanOrExecution(chatRes.text)) {
         const updated = await conversations.setPendingAction(conv.id, {
           type: 'prepare-plan',
           sourceMessageId: reply.id,
@@ -562,6 +562,7 @@ export function createApp({
     const provider = detectRequestedProvider(srcMsg.text) || req.body?.orchestratorProvider || saved.chatProvider || 'auto';
     const chatRes = await runOrchestratorChat({
       provider,
+      answerOnly: isInformationQuestion(srcMsg.text),
       projectPath: chatProjectFolder(conv, projectsRoot),
       model: saved.chatModel,
       style: saved.chatStyle,

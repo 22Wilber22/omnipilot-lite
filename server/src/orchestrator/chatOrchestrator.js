@@ -107,7 +107,7 @@ export function sanitizeInventedControls(text) {
     .trim();
 }
 
-export function parseStructuredOrchestratorReply(raw, fallbackType = 'chat', { tokenLevel = 'low', availableModels = {}, roles = DEFAULT_ROLES } = {}) {
+export function parseStructuredOrchestratorReply(raw, fallbackType = 'chat', { tokenLevel = 'low', availableModels = {}, roles = DEFAULT_ROLES, answerOnly = false } = {}) {
   const level = TOKEN_LEVELS[resolveTokenLevel(tokenLevel)];
   const str = String(raw ?? '').trim();
   if (!str) return null;
@@ -126,6 +126,8 @@ export function parseStructuredOrchestratorReply(raw, fallbackType = 'chat', { t
   if (parsed) {
     const cleanReply = sanitizeInventedControls(sanitizePlainReply(parsed.reply, level.maxWords));
     if (!cleanReply) return null;
+    // Una pregunta solo recibe respuesta: nunca plan, tipo de plan ni acciones de plan.
+    if (answerOnly) return { text: cleanReply, type: 'chat', intent: 'chat', actions: [], plan: null };
     const type = parsed.intent === 'conceptual-plan'
       ? 'plan-conceptual'
       : (parsed.intent === 'needs-project' ? 'needs-project' : 'chat');
@@ -308,7 +310,7 @@ export async function runOrchestratorChat({
     };
   }
 
-  const wantsPlan = isPlanRequest(text);
+  const wantsPlan = !answerOnly && isPlanRequest(text);
   const messageType = wantsPlan ? 'plan-conceptual' : 'chat';
   const history = buildBoundedChatContext(messages);
   const prompt = buildChatPrompt(text, history, wantsPlan, projectContext, parseOptions);

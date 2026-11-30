@@ -44,7 +44,8 @@ const SECRET_PATTERNS = [
   /gh[pousr]_[A-Za-z0-9]{30,}/,
   /sk-[A-Za-z0-9_-]{20,}/,
   /xox[abprs]-[A-Za-z0-9-]{10,}/,
-  /(api[_-]?key|secret|token|password)\s*[:=]\s*['"][^'"\s]{12,}['"]/i,
+  /(api[_-]?key|secret|token|password|authorization)\s*[:=]\s*(['"]?)[^\s'"]{12,}/i,
+  /Bearer\s+[A-Za-z0-9._~+/=-]{16,}/i,
 ];
 
 // Devuelve las líneas añadidas que parecen secretos (sin mostrar el valor).
@@ -52,6 +53,10 @@ export function scanPatchForSecrets(patch = '') {
   const hits = [];
   for (const line of String(patch).split('\n')) {
     if (!line.startsWith('+') || line.startsWith('+++')) continue;
+    if (line.includes('[REDACTED]')) {
+      hits.push('línea añadida redactada por la API (posible secreto)');
+      continue;
+    }
     if (SECRET_PATTERNS.some(re => re.test(line))) hits.push('línea añadida con patrón de secreto');
   }
   return hits;
