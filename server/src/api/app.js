@@ -397,6 +397,7 @@ export function createApp({
       const provider = requested || req.body?.orchestratorProvider || saved.chatProvider || 'auto';
       const chatRes = await runOrchestratorChat({
         provider,
+        answerOnly: classifyMessage(text) === 'question',
         projectPath: chatProjectFolder(conv, projectsRoot),
         model: requested && requested !== saved.chatProvider ? null : saved.chatModel,
         style: saved.chatStyle,
@@ -431,10 +432,10 @@ export function createApp({
         type: chatRes.type,
         text: chatRes.text,
         actions: chatRes.actions,
-        plan: chatRes.plan ?? undefined,
+        plan: (classifyMessage(text) === 'question' ? undefined : chatRes.plan) ?? undefined,
         provider: chatRes.provider ?? undefined,
       });
-      if (offersPlanOrExecution(chatRes.text)) {
+      if (classifyMessage(text) !== 'question' && offersPlanOrExecution(chatRes.text)) {
         const updated = await conversations.setPendingAction(conv.id, {
           type: 'prepare-plan',
           sourceMessageId: reply.id,
