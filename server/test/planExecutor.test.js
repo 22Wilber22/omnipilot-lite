@@ -167,8 +167,8 @@ describe('executePlan (Fase 1)', () => {
     };
     const codex = {
       async run() {
-        // No modifica ningún archivo en el workspace
-        return { ok: true, summary: 'Listo sin cambios' };
+        // No modifica ningún archivo en el workspace; responde con texto como los conectores reales
+        return { ok: true, output: 'Listo sin cambios' };
       },
     };
     const runner = async (opts) => {

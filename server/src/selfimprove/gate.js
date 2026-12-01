@@ -2,7 +2,17 @@ import { isProtectedPath } from '../security/protectedPaths.js';
 
 // Decide qué hacer con un intento de auto-mejora. Nunca mergea: el máximo es ready_for_review.
 // decision: 'retry' (reintentar con feedback), 'reject' (descartar), 'ready_for_review' (esperar a una persona).
-export function evaluateCandidate({ changedFiles = [], runCompleted = false, errorText = '', attempt = 1, maxAttempts = 2, maxFiles = 5, secretHits = 0 } = {}) {
+// Veredicto del revisor: la primera línea no vacía debe ser "VEREDICTO: APROBADO" o "VEREDICTO: CORREGIR".
+// Devuelve 'APROBADO', 'CORREGIR' o null si no hay una línea válida.
+export function parseReviewVerdict(text = '') {
+  const first = String(text).split('\n').map(line => line.trim()).find(line => line.length > 0) ?? '';
+  const match = /^VEREDICTO:\s*(APROBADO|CORREGIR)\s*$/i.exec(first);
+  return match ? match[1].toUpperCase() : null;
+}
+
+// testsPassed debe ser true para llegar a ready_for_review: null o false significan que las pruebas no pasaron o no corrieron.
+// review: { present, verdict, text }. Si el plan tiene paso de revisión, su veredicto debe ser APROBADO.
+export function evaluateCandidate({ changedFiles = [], runCompleted = false, errorText = '', attempt = 1, maxAttempts = 2, maxFiles = 5, secretHits = 0, testsPassed = null, testErrorText = '', review = { present: false, verdict: null, text: '' } } = {}) {
   const protectedHits = changedFiles.filter(isProtectedPath);
   if (protectedHits.length) {
     return { decision: 'reject', reasons: [`zona_protegida: ${protectedHits.join(', ')}`] };
@@ -24,7 +34,21 @@ export function evaluateCandidate({ changedFiles = [], runCompleted = false, err
       ? { decision: 'retry', reasons: ['sin cambios en el repositorio'] }
       : { decision: 'reject', reasons: ['sin cambios tras agotar los intentos'] };
   }
-  return { decision: 'ready_for_review', reasons: [`${changedFiles.length} archivo(s), pruebas aprobadas`] };
+  if (testsPassed !== true) {
+    const reason = testErrorText || 'pruebas no aprobadas';
+    return attempt < maxAttempts
+      ? { decision: 'retry', reasons: [reason] }
+      : { decision: 'reject', reasons: [`agotados ${maxAttempts} intentos: ${reason}`] };
+  }
+  if (review.present && review.verdict !== 'APROBADO') {
+    const detail = review.verdict === 'CORREGIR'
+      ? `el revisor pide corregir: ${review.text}`
+      : 'el revisor no dio veredicto válido';
+    return attempt < maxAttempts
+      ? { decision: 'retry', reasons: [detail] }
+      : { decision: 'reject', reasons: [`agotados ${maxAttempts} intentos: ${detail}`] };
+  }
+  return { decision: 'ready_for_review', reasons: [`${changedFiles.length} archivo(s), pruebas, build y revisión aprobados`] };
 }
 
 // Lista los archivos de un diff unificado (líneas "diff --git a/x b/x").
@@ -47,6 +71,11 @@ const SECRET_PATTERNS = [
   /(api[_-]?key|secret|token|password|authorization)\s*[:=]\s*(['"]?)[^\s'"]{12,}/i,
   /Bearer\s+[A-Za-z0-9._~+/=-]{16,}/i,
 ];
+
+// true si una línea de texto coincide con algún patrón de secreto (no devuelve el valor).
+export function containsSecretPattern(line = '') {
+  return SECRET_PATTERNS.some(re => re.test(line));
+}
 
 // Devuelve las líneas añadidas que parecen secretos (sin mostrar el valor).
 export function scanPatchForSecrets(patch = '') {

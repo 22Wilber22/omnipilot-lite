@@ -3,11 +3,12 @@
 // Uso: node scripts/self-improve.mjs --tasks <tareas.json> [--max-attempts 2] [--dry-run]
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { evaluateCandidate, changedFilesFromPatch, scanPatchForSecrets } from '../server/src/selfimprove/gate.js';
+import { evaluateCandidate, changedFilesFromPatch, scanPatchForSecrets, containsSecretPattern, parseReviewVerdict } from '../server/src/selfimprove/gate.js';
+import { isProtectedPath } from '../server/src/security/protectedPaths.js';
 import { appendLedger, loadLedgerKey, verifyLedgerText } from '../server/src/selfimprove/ledger.js';
 
 const exec = promisify(execFile);
@@ -25,6 +26,8 @@ const config = {
   api: arg('api', 'http://127.0.0.1:4317'),
   projectsRoot: arg('projects-root', join(homedir(), 'OmniPilotProjects')),
   outDir: arg('out', join(repoRoot, 'reports', 'self-improve')),
+  // Mismo directorio que usa la API al arrancar desde la raíz del repo (workspaces/ relativo al cwd).
+  workspacesDir: arg('workspaces', join(repoRoot, 'workspaces')),
   tokenFile: join(homedir(), '.omnipilot', 'token'),
   dryRun: process.argv.includes('--dry-run'),
 };
@@ -51,6 +54,42 @@ async function cloneCopy(name) {
   await mkdir(config.projectsRoot, { recursive: true });
   await exec('git', ['clone', '--quiet', '--local', repoRoot, dest]);
   return dest;
+}
+
+// Quita rutas del usuario y líneas con patrones de secreto antes de guardar o reenviar la salida de pruebas.
+function sanitizeOutput(text) {
+  return String(text)
+    .split(homedir()).join('~')
+    .split('\n')
+    .filter(line => !containsSecretPattern(line))
+    .slice(-12)
+    .join('\n')
+    .slice(-400);
+}
+
+// Aplica el parche a la copia limpia y corre pruebas y build dentro de ella.
+// Sin parche aplicado las pruebas validarían código sin cambios, por eso el parche va primero.
+// Las dependencias se enlazan desde el repo original (sin instalar).
+async function runChecks(copy, patchFile) {
+  try {
+    await exec('git', ['-C', copy, 'apply', '--whitespace=nowarn', patchFile]);
+  } catch (err) {
+    return { passed: false, text: `no se pudo aplicar el parche a la copia: ${sanitizeOutput(err.stderr || err.message)}` };
+  }
+  try {
+    await symlink(join(repoRoot, 'node_modules'), join(copy, 'node_modules'));
+  } catch (err) {
+    if (err.code !== 'EEXIST') throw err;
+  }
+  for (const script of ['test', 'build']) {
+    try {
+      await exec('npm', ['run', script, ...(script === 'test' ? ['--', '--run'] : [])], { cwd: copy, timeout: 10 * 60 * 1000, maxBuffer: 20 * 1024 * 1024 });
+    } catch (err) {
+      const output = `${err.stdout || ''}\n${err.stderr || ''}`;
+      return { passed: false, text: `${script} falló (código ${err.code ?? '?'}): ${sanitizeOutput(output)}` };
+    }
+  }
+  return { passed: true, text: '' };
 }
 
 async function waitForRun(runId, timeoutMs = 25 * 60 * 1000) {
@@ -80,7 +119,7 @@ async function attemptTask(task, attempt, feedback) {
     risks: [],
     steps: [
       { id: 's1', agent: 'antigravity', role: 'implement', task: goal.slice(0, 600), depends_on: [], inputs: [], expected_output: 'cambio mínimo en los archivos indicados' },
-      { id: 's2', agent: 'antigravity', role: 'review', task: 'Revisa solo lectura que el cambio cumpla la meta y no toque otros archivos.', depends_on: ['s1'], inputs: [], expected_output: 'veredicto breve' },
+      { id: 's2', agent: 'antigravity', role: 'review', task: 'Revisa solo lectura que el cambio cumpla la meta y no toque otros archivos. La primera línea de tu respuesta debe ser exactamente "VEREDICTO: APROBADO" o "VEREDICTO: CORREGIR"; después, los motivos en pocas líneas.', depends_on: ['s1'], inputs: [], expected_output: 'línea VEREDICTO y motivos breves' },
       { id: 's3', agent: 'local-verifier', role: 'verify', task: 'Ejecutar la prueba de aceptación permitida.', depends_on: ['s2'], inputs: [], expected_output: 'resultado' },
     ],
   };
@@ -94,7 +133,34 @@ async function attemptTask(task, attempt, feedback) {
   } catch {
     patch = '';
   }
-  return { name, copy, run, patch };
+  const reviewIds = (plan.steps || []).filter(step => step.role === 'review').map(step => step.id);
+  // El ejecutor no rellena run.error: el motivo real está en el último evento de error o paso fallido.
+  const lastFailure = [...(run.events || [])].reverse().find(e => e.type === 'error' || e.type === 'step.failed');
+  const failure = lastFailure?.message ? String(lastFailure.message).slice(0, 300) : '';
+  return { name, copy, run, patch, reviewIds, failure };
+}
+
+// Lee el veredicto de los pasos de revisión desde el artefacto del paso (ID real del plan, p. ej. "s2").
+// La evidencia de la API usa números de paso, no los IDs del plan, por eso no se usa aquí.
+// Si hay un CORREGIR o un paso sin veredicto válido, el resultado no es APROBADO.
+async function readReview(runId, reviewIds) {
+  if (reviewIds.length === 0) return { present: false, verdict: null, text: '' };
+  const texts = [];
+  for (const id of reviewIds) {
+    try {
+      const artifact = JSON.parse(await readFile(join(config.workspacesDir, runId, 'steps', `${id}.json`), 'utf8'));
+      texts.push(String(artifact.summary || ''));
+    } catch {
+      return { present: true, verdict: null, text: `no se pudo leer el artefacto de la revisión (${id})` };
+    }
+  }
+  const verdicts = texts.map(parseReviewVerdict);
+  const verdict = verdicts.includes('CORREGIR') ? 'CORREGIR' : verdicts.every(v => v === 'APROBADO') ? 'APROBADO' : null;
+  const text = texts.join(' | ')
+    .split('\n').filter(line => !containsSecretPattern(line)).join(' ')
+    .split(homedir()).join('~')
+    .slice(0, 300);
+  return { present: true, verdict, text };
 }
 
 async function runTask(task) {
@@ -116,8 +182,22 @@ async function runTask(task) {
     await mkdir(config.outDir, { recursive: true });
     await writeFile(patchFile, result.patch || '', { mode: 0o600 });
     const changedFiles = changedFilesFromPatch(result.patch || '');
-    const errorText = result.error || result.run?.error || result.run?.summary || '';
+    const errorText = result.error || result.run?.error || result.failure || result.run?.summary || '';
     const secretHits = scanPatchForSecrets(result.patch || '').length;
+    // Las pruebas solo corren si hay un cambio completado y no hay secretos ni zonas protegidas.
+    let checks = { passed: false, text: 'pruebas no ejecutadas' };
+    const protectedHits = changedFiles.filter(isProtectedPath);
+    if (result.run?.status === 'completed' && result.copy && changedFiles.length > 0 && secretHits === 0 && protectedHits.length === 0) {
+      try {
+        checks = await runChecks(result.copy, patchFile);
+      } catch (err) {
+        checks = { passed: false, text: `error al correr las pruebas: ${sanitizeOutput(err.message)}` };
+      }
+    }
+    // La revisión solo cuenta si el run terminó; si no, el intento ya se rechaza o reintenta por runCompleted.
+    const review = result.run?.status === 'completed' && result.reviewIds
+      ? await readReview(result.run.id, result.reviewIds)
+      : { present: false, verdict: null, text: '' };
     const verdict = evaluateCandidate({
       changedFiles,
       runCompleted: result.run?.status === 'completed',
@@ -125,8 +205,11 @@ async function runTask(task) {
       attempt,
       maxAttempts: config.maxAttempts,
       secretHits,
+      testsPassed: checks.passed,
+      testErrorText: checks.text,
+      review,
     });
-    const record = { task: task.id, attempt, runId: result.run?.id ?? null, status: result.run?.status ?? null, changedFiles, verdict, patchFile };
+    const record = { task: task.id, attempt, runId: result.run?.id ?? null, status: result.run?.status ?? null, changedFiles, testsPassed: checks.passed, reviewVerdict: review.verdict, verdict, patchFile };
     records.push(record);
     await mkdir(config.outDir, { recursive: true });
     await appendLedger(join(config.outDir, 'ledger.jsonl'), record);
@@ -142,6 +225,12 @@ async function main() {
     process.exit(1);
   }
   const tasks = JSON.parse(await readFile(config.tasksFile, 'utf8'));
+  // El id se usa en nombres de carpeta y archivo: solo caracteres seguros, sin rutas.
+  const badTask = tasks.find(task => !/^[a-zA-Z0-9_-]{1,40}$/.test(String(task.id ?? '')));
+  if (badTask) {
+    console.error(`id de tarea inválido: "${String(badTask.id).slice(0, 40)}" (solo letras, números, - y _)`);
+    process.exit(1);
+  }
   const report = [];
   for (const task of tasks) {
     console.log(`→ tarea ${task.id}`);

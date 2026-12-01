@@ -30,7 +30,8 @@ async function startServer(options = {}) {
 afterEach(async () => {
   for (const s of servers) await new Promise(r => s.close(r));
   servers = [];
-  for (const d of tempDirs) await rm(d, { recursive: true, force: true });
+  // Reintenta si una escritura asíncrona de la app todavía llena la carpeta (ENOTEMPTY intermitente).
+  for (const d of tempDirs) await rm(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   tempDirs = [];
 });
 

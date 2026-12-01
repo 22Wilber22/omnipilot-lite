@@ -236,6 +236,7 @@ export async function executePlan({
           try {
             const r = await callReader(candidate);
             if (r?.error || r?.ok === false) throw new Error(r.error || 'agente sin respuesta válida');
+            if (!String(r.untrustedResponse || r.output || '').trim()) throw new Error('respuesta vacía del agente');
             res = r;
             usedReader = candidate;
             break;
@@ -309,6 +310,11 @@ export async function executePlan({
           try {
             const r = await callWriter(candidate);
             if (r?.error || r?.ok === false) throw new Error(r.error || 'agente sin respuesta válida');
+            // Respuesta vacía y sin cambios: el agente no hizo nada, así que se pasa al siguiente candidato.
+            if (!String(r.untrustedResponse || r.output || '').trim()) {
+              const now = await getGitStatus(workspace, { runner, signal: run.controller.signal });
+              if (now.raw === before.raw) throw new Error('respuesta vacía del agente sin cambios');
+            }
             res = r;
             usedWriter = candidate;
             break;
