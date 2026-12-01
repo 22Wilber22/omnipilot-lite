@@ -1,5 +1,48 @@
 import { describe, it, expect } from 'vitest';
-import { evaluateCandidate, changedFilesFromPatch } from '../src/selfimprove/gate.js';
+import { evaluateCandidate, changedFilesFromPatch, parseReviewVerdict } from '../src/selfimprove/gate.js';
+
+const ok = { present: true, verdict: 'APROBADO', text: '' };
+const fix = { present: true, verdict: 'CORREGIR', text: 'falta cubrir el caso vacío' };
+const noVerdict = { present: true, verdict: null, text: 'respuesta sin línea VEREDICTO' };
+
+describe('parseReviewVerdict', () => {
+  it('lee la primera línea no vacía', () => {
+    expect(parseReviewVerdict('\n  VEREDICTO: APROBADO\nTodo bien')).toBe('APROBADO');
+    expect(parseReviewVerdict('VEREDICTO: CORREGIR\nmotivos')).toBe('CORREGIR');
+  });
+
+  it('no acepta veredicto fuera de la primera línea ni texto inventado', () => {
+    expect(parseReviewVerdict('Tal vez.\nVEREDICTO: APROBADO')).toBeNull();
+    expect(parseReviewVerdict('VEREDICTO: quizá')).toBeNull();
+    expect(parseReviewVerdict('')).toBeNull();
+  });
+});
+
+describe('veredicto del revisor en la compuerta', () => {
+  const base = { changedFiles: ['README.md'], runCompleted: true, testsPassed: true, attempt: 1, maxAttempts: 2 };
+
+  it('CORREGIR no llega a ready_for_review y reintenta con el motivo', () => {
+    const out = evaluateCandidate({ ...base, review: fix });
+    expect(out.decision).toBe('retry');
+    expect(out.reasons[0]).toMatch(/falta cubrir/);
+  });
+
+  it('CORREGIR en el último intento rechaza', () => {
+    expect(evaluateCandidate({ ...base, attempt: 2, review: fix }).decision).toBe('reject');
+  });
+
+  it('revisión sin veredicto válido no aprueba', () => {
+    expect(evaluateCandidate({ ...base, review: noVerdict }).decision).toBe('retry');
+  });
+
+  it('APROBADO con pruebas y archivos correctos sí llega a ready_for_review', () => {
+    expect(evaluateCandidate({ ...base, review: ok }).decision).toBe('ready_for_review');
+  });
+
+  it('si el plan no tiene revisión, no bloquea', () => {
+    expect(evaluateCandidate({ ...base }).decision).toBe('ready_for_review');
+  });
+});
 
 describe('evaluateCandidate', () => {
   it('rechaza cualquier cambio en zona protegida, sin reintentar', () => {
@@ -19,8 +62,59 @@ describe('evaluateCandidate', () => {
   });
 
   it('nunca mergea: con pruebas aprobadas y archivos permitidos pide revisión humana', () => {
-    const out = evaluateCandidate({ changedFiles: ['web/src/components/TaskView.jsx'], runCompleted: true, attempt: 1, maxAttempts: 2 });
+    const out = evaluateCandidate({ changedFiles: ['web/src/components/TaskView.jsx'], runCompleted: true, attempt: 1, maxAttempts: 2, testsPassed: true });
     expect(out.decision).toBe('ready_for_review');
+  });
+
+  it('sin pruebas aprobadas no llega a ready_for_review, aunque el build haya pasado', () => {
+    const out = evaluateCandidate({ changedFiles: ['README.md'], runCompleted: true, attempt: 1, maxAttempts: 2, testsPassed: false, testErrorText: 'test falló: 2 pruebas' });
+    expect(out.decision).toBe('retry');
+    expect(out.reasons[0]).toMatch(/2 pruebas/);
+  });
+
+  it('si las pruebas fallan en el último intento, rechaza', () => {
+    const out = evaluateCandidate({ changedFiles: ['README.md'], runCompleted: true, attempt: 2, maxAttempts: 2, testsPassed: false });
+    expect(out.decision).toBe('reject');
+  });
+
+  it('si no se ejecutaron pruebas (testsPassed omitido) no pide revisión', () => {
+    const out = evaluateCandidate({ changedFiles: ['README.md'], runCompleted: true, attempt: 2, maxAttempts: 2 });
+    expect(out.decision).toBe('reject');
+  });
+
+  it('pruebas omitidas con intentos restantes reintenta', () => {
+    const out = evaluateCandidate({ changedFiles: ['README.md'], runCompleted: true, attempt: 1, maxAttempts: 2 });
+    expect(out.decision).toBe('retry');
+    expect(out.reasons[0]).toBe('pruebas no aprobadas');
+  });
+
+  it('un testsPassed truthy pero no booleano no cuenta como aprobado', () => {
+    for (const value of ['true', 1, {}]) {
+      const out = evaluateCandidate({ changedFiles: ['README.md'], runCompleted: true, attempt: 2, maxAttempts: 2, testsPassed: value });
+      expect(out.decision).toBe('reject');
+    }
+  });
+
+  it('un secreto rechaza aunque las pruebas hayan pasado, sin reintentar', () => {
+    const out = evaluateCandidate({ changedFiles: ['README.md'], runCompleted: true, attempt: 1, maxAttempts: 3, testsPassed: true, secretHits: 1 });
+    expect(out.decision).toBe('reject');
+    expect(out.reasons[0]).toMatch(/secreto/);
+  });
+
+  it('sin cambios reintenta en intentos previos y rechaza en el último', () => {
+    expect(evaluateCandidate({ changedFiles: [], runCompleted: true, attempt: 1, maxAttempts: 2, testsPassed: true }).decision).toBe('retry');
+    expect(evaluateCandidate({ changedFiles: [], runCompleted: true, attempt: 2, maxAttempts: 2, testsPassed: true }).decision).toBe('reject');
+  });
+
+  it('zona protegida gana aunque las pruebas hayan pasado', () => {
+    const out = evaluateCandidate({ changedFiles: ['server/src/security/localToken.js'], runCompleted: true, attempt: 1, maxAttempts: 2, testsPassed: true });
+    expect(out.decision).toBe('reject');
+    expect(out.reasons[0]).toMatch(/zona_protegida/);
+  });
+
+  it('más de maxFiles rechaza aunque las pruebas hayan pasado', () => {
+    const out = evaluateCandidate({ changedFiles: ['a.js', 'b.js', 'c.js', 'd.js', 'e.js', 'f.js'], runCompleted: true, attempt: 1, maxAttempts: 2, testsPassed: true });
+    expect(out.decision).toBe('reject');
   });
 
   it('rechaza demasiados archivos', () => {
