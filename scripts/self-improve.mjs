@@ -7,7 +7,7 @@ import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { evaluateCandidate, changedFilesFromPatch, scanPatchForSecrets, containsSecretPattern, parseReviewVerdict } from '../server/src/selfimprove/gate.js';
+import { evaluateCandidate, changedFilesFromPatch, scanPatchForSecrets, containsSecretPattern, reviewVerdictFromText } from '../server/src/selfimprove/gate.js';
 import { isProtectedPath } from '../server/src/security/protectedPaths.js';
 import { appendLedger, loadLedgerKey, verifyLedgerText } from '../server/src/selfimprove/ledger.js';
 
@@ -119,7 +119,7 @@ async function attemptTask(task, attempt, feedback) {
     risks: [],
     steps: [
       { id: 's1', agent: 'antigravity', role: 'implement', task: goal.slice(0, 600), depends_on: [], inputs: [], expected_output: 'cambio mínimo en los archivos indicados' },
-      { id: 's2', agent: 'antigravity', role: 'review', task: 'Revisa solo lectura que el cambio cumpla la meta y no toque otros archivos. La primera línea de tu respuesta debe ser exactamente "VEREDICTO: APROBADO" o "VEREDICTO: CORREGIR"; después, los motivos en pocas líneas.', depends_on: ['s1'], inputs: [], expected_output: 'línea VEREDICTO y motivos breves' },
+      { id: 's2', agent: 'antigravity', role: 'review', task: 'Revisa solo lectura el diff completo (git diff) contra la meta; no toques otros archivos. Mira el texto que ve el usuario: símbolos duplicados (p. ej. "$" antes de una función que ya pone la unidad), NaN o undefined. Primera línea: "VEREDICTO: APROBADO" o "VEREDICTO: CORREGIR". Si CORREGIR, segunda línea: "DEFECTO: <qué arreglar en una frase>".', depends_on: ['s1'], inputs: [], expected_output: 'línea VEREDICTO, y línea DEFECTO solo si es CORREGIR' },
       { id: 's3', agent: 'local-verifier', role: 'verify', task: 'Ejecutar la prueba de aceptación permitida.', depends_on: ['s2'], inputs: [], expected_output: 'resultado' },
     ],
   };
@@ -144,21 +144,29 @@ async function attemptTask(task, attempt, feedback) {
 // La evidencia de la API usa números de paso, no los IDs del plan, por eso no se usa aquí.
 // Si hay un CORREGIR o un paso sin veredicto válido, el resultado no es APROBADO.
 async function readReview(runId, reviewIds) {
-  if (reviewIds.length === 0) return { present: false, verdict: null, text: '' };
+  if (reviewIds.length === 0) return { present: false, verdict: null, text: "" };
+  const safeId = /^[a-zA-Z0-9_-]{1,40}$/;
+  if (!/^[a-zA-Z0-9-]{8,64}$/.test(String(runId))) return { present: true, verdict: null, text: "id de run inválido" };
   const texts = [];
+  const verdicts = [];
   for (const id of reviewIds) {
+    if (!safeId.test(String(id))) return { present: true, verdict: null, text: "id de paso inválido" };
     try {
-      const artifact = JSON.parse(await readFile(join(config.workspacesDir, runId, 'steps', `${id}.json`), 'utf8'));
-      texts.push(String(artifact.summary || ''));
+      const artifact = JSON.parse(await readFile(join(config.workspacesDir, runId, "steps", `${id}.json`), "utf8"));
+      if (artifact.role !== "review" || artifact.status !== "completed") {
+        return { present: true, verdict: null, text: `el paso ${id} no es una revisión completada` };
+      }
+      const summary = String(artifact.summary || "");
+      texts.push(summary);
+      verdicts.push(reviewVerdictFromText(summary));
     } catch {
       return { present: true, verdict: null, text: `no se pudo leer el artefacto de la revisión (${id})` };
     }
   }
-  const verdicts = texts.map(parseReviewVerdict);
-  const verdict = verdicts.includes('CORREGIR') ? 'CORREGIR' : verdicts.every(v => v === 'APROBADO') ? 'APROBADO' : null;
-  const text = texts.join(' | ')
-    .split('\n').filter(line => !containsSecretPattern(line)).join(' ')
-    .split(homedir()).join('~')
+  const verdict = verdicts.includes("CORREGIR") ? "CORREGIR" : verdicts.every(v => v === "APROBADO") ? "APROBADO" : null;
+  const text = texts.join(" | ")
+    .split("\n").filter(line => !containsSecretPattern(line)).join(" ")
+    .split(homedir()).join("~")
     .slice(0, 300);
   return { present: true, verdict, text };
 }

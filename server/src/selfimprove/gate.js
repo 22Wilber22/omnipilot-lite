@@ -10,6 +10,23 @@ export function parseReviewVerdict(text = '') {
   return match ? match[1].toUpperCase() : null;
 }
 
+// Veredicto válido de un texto de revisión, o null. Reglas:
+// - CORREGIR necesita una línea DEFECTO concreta.
+// - APROBADO no puede venir con DEFECTO (contradictorio).
+export function reviewVerdictFromText(text = '') {
+  const verdict = parseReviewVerdict(text);
+  const defect = parseReviewDefect(text);
+  if (verdict === 'CORREGIR') return defect ? 'CORREGIR' : null;
+  if (verdict === 'APROBADO') return defect ? null : 'APROBADO';
+  return null;
+}
+
+// Defecto concreto que nombra el revisor en una línea "DEFECTO: ..." (cadena vacía si no hay ninguna).
+export function parseReviewDefect(text = '') {
+  const line = String(text).split('\n').map(l => l.trim()).find(l => /^DEFECTO:\s*\S/i.test(l)) ?? '';
+  return line.replace(/^DEFECTO:\s*/i, '').slice(0, 200);
+}
+
 // testsPassed debe ser true para llegar a ready_for_review: null o false significan que las pruebas no pasaron o no corrieron.
 // review: { present, verdict, text }. Si el plan tiene paso de revisión, su veredicto debe ser APROBADO.
 export function evaluateCandidate({ changedFiles = [], runCompleted = false, errorText = '', attempt = 1, maxAttempts = 2, maxFiles = 5, secretHits = 0, testsPassed = null, testErrorText = '', review = { present: false, verdict: null, text: '' } } = {}) {
@@ -43,7 +60,7 @@ export function evaluateCandidate({ changedFiles = [], runCompleted = false, err
   if (review.present && review.verdict !== 'APROBADO') {
     const detail = review.verdict === 'CORREGIR'
       ? `el revisor pide corregir: ${review.text}`
-      : 'el revisor no dio veredicto válido';
+      : `el revisor no dio veredicto válido: ${review.text || 'sin texto'}`;
     return attempt < maxAttempts
       ? { decision: 'retry', reasons: [detail] }
       : { decision: 'reject', reasons: [`agotados ${maxAttempts} intentos: ${detail}`] };
@@ -70,6 +87,9 @@ const SECRET_PATTERNS = [
   /xox[abprs]-[A-Za-z0-9-]{10,}/,
   /(api[_-]?key|secret|token|password|authorization)\s*[:=]\s*(['"]?)[^\s'"]{12,}/i,
   /Bearer\s+[A-Za-z0-9._~+/=-]{16,}/i,
+  /AIza[0-9A-Za-z_-]{35}/,
+  /github_pat_[A-Za-z0-9_]{20,}/,
+  /X-Omni-Token/i,
 ];
 
 // true si una línea de texto coincide con algún patrón de secreto (no devuelve el valor).
