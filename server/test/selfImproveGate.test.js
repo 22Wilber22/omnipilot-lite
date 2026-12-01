@@ -1,9 +1,17 @@
 import { describe, it, expect } from 'vitest';
-import { evaluateCandidate, changedFilesFromPatch, parseReviewVerdict } from '../src/selfimprove/gate.js';
+import { evaluateCandidate, changedFilesFromPatch, parseReviewVerdict, parseReviewDefect, reviewVerdictFromText } from '../src/selfimprove/gate.js';
 
 const ok = { present: true, verdict: 'APROBADO', text: '' };
 const fix = { present: true, verdict: 'CORREGIR', text: 'falta cubrir el caso vacío' };
 const noVerdict = { present: true, verdict: null, text: 'respuesta sin línea VEREDICTO' };
+
+describe('parseReviewDefect', () => {
+  it('lee la línea DEFECTO y devuelve vacío si no existe', () => {
+    expect(parseReviewDefect('VEREDICTO: CORREGIR\nDEFECTO: falta el caso vacío')).toBe('falta el caso vacío');
+    expect(parseReviewDefect('VEREDICTO: CORREGIR\nmotivos sin etiqueta')).toBe('');
+    expect(parseReviewDefect('VEREDICTO: APROBADO')).toBe('');
+  });
+});
 
 describe('parseReviewVerdict', () => {
   it('lee la primera línea no vacía', () => {
@@ -127,5 +135,20 @@ describe('changedFilesFromPatch', () => {
   it('extrae rutas de un diff', () => {
     const patch = 'diff --git a/web/x.jsx b/web/x.jsx\nindex 1..2\n--- a/web/x.jsx\n+++ b/web/x.jsx\n';
     expect(changedFilesFromPatch(patch)).toEqual(['web/x.jsx']);
+  });
+});
+
+describe('reviewVerdictFromText', () => {
+  it('APROBADO sin DEFECTO es válido', () => {
+    expect(reviewVerdictFromText('VEREDICTO: APROBADO\nTodo bien')).toBe('APROBADO');
+  });
+
+  it('APROBADO con DEFECTO es contradictorio y no cuenta', () => {
+    expect(reviewVerdictFromText('VEREDICTO: APROBADO\nDEFECTO: falta validar nulo')).toBeNull();
+  });
+
+  it('CORREGIR con DEFECTO cuenta; sin DEFECTO no', () => {
+    expect(reviewVerdictFromText('VEREDICTO: CORREGIR\nDEFECTO: falta el caso vacío')).toBe('CORREGIR');
+    expect(reviewVerdictFromText('VEREDICTO: CORREGIR\nmotivos sin etiqueta')).toBeNull();
   });
 });
