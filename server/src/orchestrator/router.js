@@ -1,4 +1,3 @@
-import { isBudgetExceeded } from '../metrics/usageTracker.js';
 
 export const AGENT_REGISTRY = Object.freeze({
   codex: Object.freeze({
@@ -46,7 +45,6 @@ export function canAgentRun(agentId, requiredCapability, permission, registry = 
 function isProviderUsable(agentId, availability, usage) {
   if (agentId === 'local-verifier') return true;
   if (availability[agentId] === false) return false;
-  if (usage && isBudgetExceeded(usage, agentId)) return false;
   return true;
 }
 

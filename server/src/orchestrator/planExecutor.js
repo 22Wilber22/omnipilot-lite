@@ -14,10 +14,6 @@ import { recordProviderUsage, isUsdBudgetExceeded, isBudgetExceeded, usageSnapsh
 
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
 
-// Nota de error cuando no hay agente porque los proveedores están en tope de tokens.
-function blockedNote(blocked) {
-  return blocked.length ? ` (en tope de tokens: ${blocked.join(', ')})` : '';
-}
 const TRANSIENT_VITEST_IPC_RE = /(Unexpected call to process\.send|ERR_IPC_CHANNEL_CLOSED|Channel closed)/i;
 
 function sanitizeText(text = '', maxLen = 800, { fromEnd = false } = {}) {
@@ -151,9 +147,14 @@ export async function executePlan({
   const dependencyOutputs = {};
   const emitUsage = () => logEvent('usage', 'Consumo actualizado', { usage: usageSnapshot(run.usage) });
   // El presupuesto USD solo avisa: no detiene el paso (el tope de tokens sí frena).
-  const warnUsdIfExceeded = async (stepId, agent) => {
-    if (!isUsdBudgetExceeded(run.usage)) return;
-    await logEvent('budget.warning', `Presupuesto USD superado ($${run.usage.costUsd.toFixed(4)} / $${run.usage.budgetUsd}); el paso continúa`, { step: stepId, agent, reason: 'budget_usd_warning', costUsd: run.usage.costUsd, budgetUsd: run.usage.budgetUsd });
+  // Los topes de tokens y USD son informativos: avisan y el paso sigue.
+  const warnBudgetsIfExceeded = async (stepId, agent) => {
+    if (isBudgetExceeded(run.usage, agent)) {
+      await logEvent('budget.warning', `Tope de tokens de ${agent} superado (${run.usage[agent]?.tokens ?? 0} / ${run.usage[agent]?.budget ?? 0}); informativo, el paso continúa`, { step: stepId, agent, reason: 'budget_tokens_warning' });
+    }
+    if (isUsdBudgetExceeded(run.usage)) {
+      await logEvent('budget.warning', `Presupuesto USD superado ($${run.usage.costUsd.toFixed(4)} / $${run.usage.budgetUsd}); el paso continúa`, { step: stepId, agent, reason: 'budget_usd_warning', costUsd: run.usage.costUsd, budgetUsd: run.usage.budgetUsd });
+    }
   };
 
   for (const step of ordered) {
@@ -229,11 +230,8 @@ export async function executePlan({
         let res = null;
         let usedReader = reader;
         let readError = null;
-        // Un proveedor en tope de tokens no entra ni como preferido ni como respaldo.
-        const readerBlocked = fallbackCandidates(reader, settingsSnapshot?.providers).filter(agent => isBudgetExceeded(run.usage, agent));
         const readerCandidates = fallbackCandidates(reader, settingsSnapshot?.providers)
-          .filter(agent => canAgentRun(agent, step.role, 'read-only', agentRegistry))
-          .filter(agent => !isBudgetExceeded(run.usage, agent));
+          .filter(agent => canAgentRun(agent, step.role, 'read-only', agentRegistry));
         for (const candidate of readerCandidates) {
           try {
             const r = await callReader(candidate);
@@ -247,9 +245,9 @@ export async function executePlan({
             await logEvent('agent.fallback', `Agente ${candidate} falló en ${step.id}: ${err.message}`, { step: step.id, agent: candidate, reason: 'provider_failure' });
           }
         }
-        if (!res) throw readError ?? new Error(`Sin agente disponible para ${step.role}${blockedNote(readerBlocked)}`);
+        if (!res) throw readError ?? new Error(`Sin agente disponible para ${step.role}`);
         recordProviderUsage(run.usage, usedReader, res.usage?.totalTokens ?? null);
-        await warnUsdIfExceeded(step.id, usedReader);
+        await warnBudgetsIfExceeded(step.id, usedReader);
         artifact.agent = usedReader;
         await emitUsage();
         await assertWorkspaceSafe();
@@ -306,13 +304,9 @@ export async function executePlan({
         let res = null;
         let usedWriter = writer;
         let writeError = null;
-        // codex-2 comparte el tope de tokens de codex.
-        const writerBlocked = fallbackCandidates(writer === 'codex-2' ? 'codex' : writer, settingsSnapshot?.providers).filter(agent => isBudgetExceeded(run.usage, agent));
         const writerCandidates = writer === 'codex-2'
-          ? [writer].filter(() => !isBudgetExceeded(run.usage, 'codex'))
-          : fallbackCandidates(writer, settingsSnapshot?.providers)
-            .filter(agent => canAgentRun(agent, reqCap, agent === 'antigravity' ? 'accept-edits' : 'workspace-write', agentRegistry))
-            .filter(agent => !isBudgetExceeded(run.usage, agent));
+          ? [writer]
+          : fallbackCandidates(writer, settingsSnapshot?.providers).filter(agent => canAgentRun(agent, reqCap, agent === 'antigravity' ? 'accept-edits' : 'workspace-write', agentRegistry));
         for (const candidate of writerCandidates) {
           try {
             const r = await callWriter(candidate);
@@ -333,9 +327,9 @@ export async function executePlan({
             await logEvent('agent.fallback', `Agente ${candidate} falló en ${step.id}: ${err.message}`, { step: step.id, agent: candidate, reason: 'provider_failure' });
           }
         }
-        if (!res) throw writeError ?? new Error(`Sin agente disponible para ${step.role}${blockedNote(writerBlocked)}`);
+        if (!res) throw writeError ?? new Error(`Sin agente disponible para ${step.role}`);
         recordProviderUsage(run.usage, usedWriter === 'codex-2' ? 'codex' : usedWriter, res.usage?.totalTokens ?? null);
-        await warnUsdIfExceeded(step.id, usedWriter);
+        await warnBudgetsIfExceeded(step.id, usedWriter === 'codex-2' ? 'codex' : usedWriter);
         lastWriter = usedWriter === 'codex-2' ? 'codex' : usedWriter;
         artifact.agent = usedWriter;
         await emitUsage();
