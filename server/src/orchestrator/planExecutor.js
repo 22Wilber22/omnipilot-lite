@@ -10,7 +10,7 @@ import { initGitWorkspace, commitBaseline, captureGitPatch, getGitStatus } from 
 import { isProtectedPath } from '../security/protectedPaths.js';
 import { isAllowedAcceptanceScript, isExcludedProjectPath, verifyAcceptanceManifest } from '../projects/localProjects.js';
 import { redact } from '../security/runArtifacts.js';
-import { recordProviderUsage, isUsdBudgetExceeded, usageSnapshot } from '../metrics/usageTracker.js';
+import { recordProviderUsage, isUsdBudgetExceeded, isBudgetExceeded, usageSnapshot } from '../metrics/usageTracker.js';
 
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
 const TRANSIENT_VITEST_IPC_RE = /(Unexpected call to process\.send|ERR_IPC_CHANNEL_CLOSED|Channel closed)/i;
@@ -230,8 +230,10 @@ export async function executePlan({
         let res = null;
         let usedReader = reader;
         let readError = null;
+        // Un proveedor en tope de tokens no entra ni como preferido ni como respaldo.
         const readerCandidates = fallbackCandidates(reader, settingsSnapshot?.providers)
-          .filter(agent => canAgentRun(agent, step.role, 'read-only', agentRegistry));
+          .filter(agent => canAgentRun(agent, step.role, 'read-only', agentRegistry))
+          .filter(agent => !isBudgetExceeded(run.usage, agent));
         for (const candidate of readerCandidates) {
           try {
             const r = await callReader(candidate);
@@ -305,7 +307,9 @@ export async function executePlan({
         let writeError = null;
         const writerCandidates = writer === 'codex-2'
           ? [writer]
-          : fallbackCandidates(writer, settingsSnapshot?.providers).filter(agent => canAgentRun(agent, reqCap, agent === 'antigravity' ? 'accept-edits' : 'workspace-write', agentRegistry));
+          : fallbackCandidates(writer, settingsSnapshot?.providers)
+            .filter(agent => canAgentRun(agent, reqCap, agent === 'antigravity' ? 'accept-edits' : 'workspace-write', agentRegistry))
+            .filter(agent => !isBudgetExceeded(run.usage, agent));
         for (const candidate of writerCandidates) {
           try {
             const r = await callWriter(candidate);
