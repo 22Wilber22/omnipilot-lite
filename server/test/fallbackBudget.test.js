@@ -6,7 +6,7 @@ import { recordProviderUsage } from '../src/metrics/usageTracker.js';
 import { createRun, startRun } from '../src/orchestrator/orchestrator.js';
 import { runProcess } from '../src/connectors/processRunner.js';
 
-describe('respaldo de agentes respeta el tope de tokens', () => {
+describe('topes de tokens informativos: el respaldo sigue y deja aviso', () => {
   let root;
 
   beforeEach(async () => {
@@ -17,7 +17,7 @@ describe('respaldo de agentes respeta el tope de tokens', () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  it('no usa Codex como respaldo cuando ya está en tope de tokens', async () => {
+  it('usa Codex como respaldo aunque esté en tope de tokens, con aviso informativo', async () => {
     let codexCalls = 0;
     // Antigravity responde vacío sin cambios: el ejecutor intentaría el respaldo.
     const antigravity = {
@@ -48,13 +48,11 @@ describe('respaldo de agentes respeta el tope de tokens', () => {
     recordProviderUsage(run.usage, 'codex', 1000); // Codex ya llegó a 100% del tope
     await startRun(run, root, { codex, antigravity, runner });
 
-    expect(codexCalls).toBe(0);
-    expect(run.status).toBe('failed');
-    const s1Json = JSON.parse(await readFile(join(root, run.id, 'steps', 's1.json'), 'utf8'));
-    expect(s1Json.status).toBe('failed');
+    expect(codexCalls).toBe(1);
+    expect(run.events.some(e => e.type === 'budget.warning' && e.reason === 'budget_tokens_warning')).toBe(true);
   });
 
-  it('codex-2 no escribe cuando codex comparte el tope de tokens en 100%', async () => {
+  it('codex-2 escribe aunque codex esté en tope, con aviso informativo', async () => {
     let codex2Calls = 0;
     const codex2 = {
       async run() {
@@ -79,7 +77,7 @@ describe('respaldo de agentes respeta el tope de tokens', () => {
     recordProviderUsage(run.usage, 'codex', 1000);
     await startRun(run, root, { codex: { async run() { return { ok: true, output: 'x' }; } }, codex2, antigravityValidated: false, runner });
 
-    expect(codex2Calls).toBe(0);
-    expect(run.status).toBe('failed');
+    expect(codex2Calls).toBe(1);
+    expect(run.events.some(e => e.type === 'budget.warning' && e.reason === 'budget_tokens_warning')).toBe(true);
   });
 });
