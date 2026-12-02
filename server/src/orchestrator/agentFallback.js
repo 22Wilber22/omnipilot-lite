@@ -8,9 +8,8 @@ export function fallbackCandidates(preferred, providers = {}) {
   return [preferred, ...rest];
 }
 
-// Revisores desactivados: Antigravity no puede revisar en modo headless (falta permiso de comandos)
-// y Claude no tiene conexión. Mientras estén aquí, la revisión la hace el escritor (Codex).
-export const REVIEWERS_OFF = Object.freeze(new Set(['antigravity', 'claude']));
+// Antigravity revisa sin herramientas enviando el diff en el prompt; Claude no tiene conexión.
+export const REVIEWERS_OFF = Object.freeze(new Set(['claude']));
 
 // Si la revisión la haría el mismo agente que escribió el código, usa otro agente disponible.
 export function pickReviewer(role, preferred, writer) {

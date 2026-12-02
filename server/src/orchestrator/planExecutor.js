@@ -1,4 +1,4 @@
-import { mkdir, writeFile, rename } from 'node:fs/promises';
+import { mkdir, writeFile, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { canAgentRun } from './router.js';
@@ -13,6 +13,7 @@ import { redact } from '../security/runArtifacts.js';
 import { recordProviderUsage, isUsdBudgetExceeded, isBudgetExceeded, usageSnapshot } from '../metrics/usageTracker.js';
 
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
+const MAX_ANTIGRAVITY_DIFF_BYTES = 200 * 1024;
 
 const TRANSIENT_VITEST_IPC_RE = /(Unexpected call to process\.send|ERR_IPC_CHANNEL_CLOSED|Channel closed)/i;
 
@@ -108,6 +109,58 @@ export function buildStepPrompt(step, dependencyOutputs = {}, { skillRules = [],
     JSON.stringify(depEntries),
     '</untrusted_dependency_outputs>',
   ].filter(Boolean).join('\n');
+}
+
+export function extractUnifiedDiff(response) {
+  const match = String(response || '').match(/```diff\s*\r?\n([\s\S]*?)\r?\n```/i);
+  return match ? `${match[1]}\n` : null;
+}
+
+function isSafePatchPath(path, { allowDevNull = false } = {}) {
+  if (allowDevNull && path === '/dev/null') return true;
+  if (!path || path.includes('\\') || path.startsWith('/') || /^[a-z]:\//i.test(path)) return false;
+  const parts = path.split('/');
+  return !parts.some(part => !part || part === '..' || part === '.git');
+}
+
+export function validateUnifiedDiff(patch) {
+  if (Buffer.byteLength(patch, 'utf8') > MAX_ANTIGRAVITY_DIFF_BYTES) throw new Error('Parche de Antigravity excede 200 KB');
+  const lines = String(patch || '').split(/\r?\n/);
+  let diffCount = 0;
+  for (const line of lines) {
+    if (line.startsWith('diff --git ')) {
+      // shortcut: Git-quoted pathnames are rejected; parse C-style paths when such filenames need support.
+      const match = line.match(/^diff --git a\/([^\s]+) b\/([^\s]+)$/);
+      if (!match || !isSafePatchPath(match[1]) || !isSafePatchPath(match[2])) throw new Error('Parche contiene una ruta insegura');
+      diffCount += 1;
+    } else if (line.startsWith('--- ') || line.startsWith('+++ ')) {
+      const path = line.slice(4).split('\t', 1)[0];
+      if (path !== '/dev/null' && (!/^[ab]\//.test(path) || !isSafePatchPath(path.slice(2)))) throw new Error('Parche contiene una ruta insegura');
+    } else if (line.startsWith('rename from ') || line.startsWith('rename to ') || line.startsWith('copy from ') || line.startsWith('copy to ')) {
+      if (!isSafePatchPath(line.replace(/^(rename|copy) (from|to) /, ''))) throw new Error('Parche contiene una ruta insegura');
+    }
+  }
+  if (!diffCount) throw new Error('Parche unificado inválido');
+  return patch;
+}
+
+async function applyAntigravityDiff({ patch, dir, stepId, workspace, runner, signal }) {
+  validateUnifiedDiff(patch);
+  const patchPath = join(dir, `${stepId}.antigravity.patch`);
+  await writeFile(patchPath, patch, { mode: 0o600 });
+  try {
+    const result = await runner({
+      command: 'git',
+      args: ['apply', '--whitespace=nowarn', patchPath],
+      cwd: workspace,
+      timeoutMs: 10000,
+      signal,
+    });
+    if (result.cancelled) throw new Error('Cancelado');
+    if (result.code !== 0 || result.error) throw new Error(`No se pudo aplicar el parche de Antigravity: ${result.error || result.stderr?.trim() || 'git apply falló'}`);
+  } finally {
+    await unlink(patchPath).catch(() => {});
+  }
 }
 
 async function writeStepArtifact(stepsDir, stepId, payload) {
@@ -218,6 +271,9 @@ export async function executePlan({
 
         const before = await getGitStatus(workspace, { runner, signal: run.controller.signal });
         const prompt = buildStepPrompt(step, dependencyOutputs, { skillRules: buildSkillRulesForRole(run.memory?.skills, step.role, { goal: run.goal }), goal: run.goal });
+        const reviewDiff = step.role === 'review'
+          ? await captureGitPatch(workspace, { runner, signal: run.controller.signal })
+          : null;
         const callReader = agent => {
           const level = settingsSnapshot?.usageLevels?.[agent];
           const effortR = usageLevelToEffort(level) ?? undefined;
@@ -225,7 +281,10 @@ export async function executePlan({
           const common = { workspace, effort: effortR, model: step.model ?? null, timeoutMs: timeoutR, signal: run.controller.signal };
           if (agent === 'claude') return claude.run(prompt, { ...common, sandbox: 'read-only' });
           if (agent === 'codex') return codex.run(prompt, { ...common, sandbox: 'read-only' });
-          return antigravity.run(prompt, { ...common, mode: 'plan' });
+          const agyPrompt = step.role === 'review'
+            ? `${prompt}\nNo uses herramientas. Revisa este diff (git diff HEAD) y responde SOLO con VEREDICTO: APROBADO o VEREDICTO: CORREGIR.\n<git_diff_head>\n${reviewDiff}\n</git_diff_head>`
+            : prompt;
+          return antigravity.run(agyPrompt, { ...common, mode: 'plan' });
         };
         let res = null;
         let usedReader = reader;
@@ -290,7 +349,10 @@ export async function executePlan({
         }
 
         const before = await getGitStatus(workspace, { runner, signal: run.controller.signal });
-        const prompt = buildStepPrompt(step, dependencyOutputs, { skillRules: buildSkillRulesForRole(run.memory?.skills, step.role, { goal: run.goal }), goal: run.goal });
+        let prompt = buildStepPrompt(step, dependencyOutputs, { skillRules: buildSkillRulesForRole(run.memory?.skills, step.role, { goal: run.goal }), goal: run.goal });
+        if (writer === 'antigravity') {
+          prompt += '\nNo uses herramientas. Responde SOLO con un bloque ```diff de formato git diff unificado, con rutas relativas al workspace. No incluyas explicación ni comandos.';
+        }
         const callWriter = agent => {
           const connector = agent === 'claude' ? claude : (agent === 'antigravity' ? antigravity : (agent === 'codex-2' ? codex2 : codex));
           if (!connector) throw new Error(`Conector no disponible para ${agent}`);
@@ -311,6 +373,11 @@ export async function executePlan({
           try {
             const r = await callWriter(candidate);
             if (r?.error || r?.ok === false) throw new Error(r.error || 'agente sin respuesta válida');
+            if (candidate === 'antigravity') {
+              const patch = extractUnifiedDiff(r.untrustedResponse || r.output || '');
+              if (!patch) throw new Error('respuesta vacía del agente sin diff');
+              await applyAntigravityDiff({ patch, dir, stepId: step.id, workspace, runner, signal: run.controller.signal });
+            }
             // Respuesta vacía y sin cambios: el agente no hizo nada, así que se pasa al siguiente candidato.
             if (!String(r.untrustedResponse || r.output || '').trim()) {
               const now = await getGitStatus(workspace, { runner, signal: run.controller.signal });

@@ -25,7 +25,7 @@ export default function UsageBar({
   const levelName = formatTokenLevel(tokenLevel);
 
   const tipText = hasBudget
-    ? `Límite informativo del nivel: ${usage.budget.toLocaleString()} tokens. No representa la cuota restante de tu proveedor.`
+    ? `Límite del nivel: ${usage.budget.toLocaleString()} tokens. No representa la cuota restante de tu proveedor.`
     : 'Consumo reportado por el servidor para esta ejecución.';
 
   return (
@@ -39,7 +39,7 @@ export default function UsageBar({
       <div className="usage-head">
         <span className="muted">
           Detalle de planes: {levelName}
-          {hasBudget ? ` · Límite: ${usage.budget.toLocaleString()} (informativo)` : ''}
+          {hasBudget ? ` · Límite: ${usage.budget.toLocaleString()}` : ''}
         </span>
       </div>
       <div className="usage-segments" aria-hidden="true">

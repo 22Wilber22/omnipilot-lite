@@ -330,13 +330,13 @@ export default function ChatWorkspace({
                   <dt>Consumo local (Codex / Antigravity / Claude)</dt>
                   <dd className="mono-inline">
                     Codex — Tokens usados: {codexTokensText}
-                    {effectiveUsage?.codex?.budget ? ` / Límite: ${effectiveUsage.codex.budget.toLocaleString()} (informativo)` : ''}
+                    {effectiveUsage?.codex?.budget ? ` / Límite: ${effectiveUsage.codex.budget.toLocaleString()}` : ''}
                     {' · '}
                     Antigravity — Tokens usados: {agyTokensText}
-                    {effectiveUsage?.antigravity?.budget ? ` / Límite: ${effectiveUsage.antigravity.budget.toLocaleString()} (informativo)` : ''}
+                    {effectiveUsage?.antigravity?.budget ? ` / Límite: ${effectiveUsage.antigravity.budget.toLocaleString()}` : ''}
                     {' · '}
                     Claude — Tokens usados: {claudeTokensText}
-                    {effectiveUsage?.claude?.budget ? ` / Límite: ${effectiveUsage.claude.budget.toLocaleString()} (informativo)` : ''}
+                    {effectiveUsage?.claude?.budget ? ` / Límite: ${effectiveUsage.claude.budget.toLocaleString()}` : ''}
                     {` · Detalle de planes: ${tokenLevelName}`}
                   </dd>
                 </div>
