@@ -138,7 +138,6 @@ export async function executePlan({
   assertNotCancelled,
   assertWorkspaceSafe,
   agentRegistry,
-  enforceBudget = false,
   settingsSnapshot = null,
   stepTimeoutMs = 120000,
 }) {
@@ -151,6 +150,11 @@ export async function executePlan({
 
   const dependencyOutputs = {};
   const emitUsage = () => logEvent('usage', 'Consumo actualizado', { usage: usageSnapshot(run.usage) });
+  // El presupuesto USD solo avisa: no detiene el paso (el tope de tokens sí frena).
+  const warnUsdIfExceeded = async (stepId, agent) => {
+    if (!isUsdBudgetExceeded(run.usage)) return;
+    await logEvent('budget.warning', `Presupuesto USD superado ($${run.usage.costUsd.toFixed(4)} / $${run.usage.budgetUsd}); el paso continúa`, { step: stepId, agent, reason: 'budget_usd_warning', costUsd: run.usage.costUsd, budgetUsd: run.usage.budgetUsd });
+  };
 
   for (const step of ordered) {
     assertNotCancelled();
@@ -184,16 +188,6 @@ export async function executePlan({
     });
 
     try {
-      if (enforceBudget && step.role !== 'verify' && isUsdBudgetExceeded(run.usage)) {
-        const msg = `Presupuesto USD alcanzado ($${run.usage.costUsd.toFixed(4)} / $${run.usage.budgetUsd})`;
-        artifact.status = 'failed';
-        artifact.error = 'budget_usd_exceeded';
-        artifact.summary = msg;
-        artifact.endedAt = new Date().toISOString();
-        await writeStepArtifact(stepsDir, step.id, artifact);
-        await logEvent('step.failed', msg, { step: step.id, agent: step.agent, reason: 'budget_usd_exceeded' });
-        throw new Error(msg);
-      }
 
       if (step.role === 'plan' || step.role === 'review') {
         const preferredReader = step.agent === 'claude' ? 'claude' : (step.agent === 'codex' ? 'codex' : 'antigravity');
@@ -255,6 +249,7 @@ export async function executePlan({
         }
         if (!res) throw readError ?? new Error(`Sin agente disponible para ${step.role}${blockedNote(readerBlocked)}`);
         recordProviderUsage(run.usage, usedReader, res.usage?.totalTokens ?? null);
+        await warnUsdIfExceeded(step.id, usedReader);
         artifact.agent = usedReader;
         await emitUsage();
         await assertWorkspaceSafe();
@@ -340,6 +335,7 @@ export async function executePlan({
         }
         if (!res) throw writeError ?? new Error(`Sin agente disponible para ${step.role}${blockedNote(writerBlocked)}`);
         recordProviderUsage(run.usage, usedWriter === 'codex-2' ? 'codex' : usedWriter, res.usage?.totalTokens ?? null);
+        await warnUsdIfExceeded(step.id, usedWriter);
         lastWriter = usedWriter === 'codex-2' ? 'codex' : usedWriter;
         artifact.agent = usedWriter;
         await emitUsage();
