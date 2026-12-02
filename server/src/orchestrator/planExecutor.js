@@ -1,19 +1,20 @@
-import { mkdir, writeFile, rename, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { canAgentRun } from './router.js';
 import { sharedInstructionsBlock } from './sharedInstructions.js';
 import { buildSkillRulesForRole } from './oddSkills.js';
 import { usageLevelToEffort, stepTimeoutForLevel } from './usageLevels.js';
 import { fallbackCandidates, pickReviewer } from './agentFallback.js';
-import { initGitWorkspace, commitBaseline, captureGitPatch, getGitStatus } from '../security/workspaceGuard.js';
+import { initGitWorkspace, commitBaseline, captureGitPatch, getGitStatus, resolveSafeWorkspacePath } from '../security/workspaceGuard.js';
 import { isProtectedPath } from '../security/protectedPaths.js';
 import { isAllowedAcceptanceScript, isExcludedProjectPath, verifyAcceptanceManifest } from '../projects/localProjects.js';
 import { redact } from '../security/runArtifacts.js';
 import { recordProviderUsage, isUsdBudgetExceeded, isBudgetExceeded, usageSnapshot } from '../metrics/usageTracker.js';
 
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
-const MAX_ANTIGRAVITY_DIFF_BYTES = 200 * 1024;
+const MAX_ANTIGRAVITY_FILE_BYTES = 200 * 1024;
+const MAX_ANTIGRAVITY_FILES = 10;
 
 const TRANSIENT_VITEST_IPC_RE = /(Unexpected call to process\.send|ERR_IPC_CHANNEL_CLOSED|Channel closed)/i;
 
@@ -111,55 +112,107 @@ export function buildStepPrompt(step, dependencyOutputs = {}, { skillRules = [],
   ].filter(Boolean).join('\n');
 }
 
-export function extractUnifiedDiff(response) {
-  const match = String(response || '').match(/```diff\s*\r?\n([\s\S]*?)\r?\n```/i);
-  return match ? `${match[1]}\n` : null;
-}
-
-function isSafePatchPath(path, { allowDevNull = false } = {}) {
-  if (allowDevNull && path === '/dev/null') return true;
+function isSafeAntigravityPath(path) {
   if (!path || path.includes('\\') || path.startsWith('/') || /^[a-z]:\//i.test(path)) return false;
   const parts = path.split('/');
-  return !parts.some(part => !part || part === '..' || part === '.git');
+  return !parts.some(part => !part || part === '.' || part === '..' || part === '.git');
 }
 
-export function validateUnifiedDiff(patch) {
-  if (Buffer.byteLength(patch, 'utf8') > MAX_ANTIGRAVITY_DIFF_BYTES) throw new Error('Parche de Antigravity excede 200 KB');
-  const lines = String(patch || '').split(/\r?\n/);
-  let diffCount = 0;
-  for (const line of lines) {
-    if (line.startsWith('diff --git ')) {
-      // shortcut: Git-quoted pathnames are rejected; parse C-style paths when such filenames need support.
-      const match = line.match(/^diff --git a\/([^\s]+) b\/([^\s]+)$/);
-      if (!match || !isSafePatchPath(match[1]) || !isSafePatchPath(match[2])) throw new Error('Parche contiene una ruta insegura');
-      diffCount += 1;
-    } else if (line.startsWith('--- ') || line.startsWith('+++ ')) {
-      const path = line.slice(4).split('\t', 1)[0];
-      if (path !== '/dev/null' && (!/^[ab]\//.test(path) || !isSafePatchPath(path.slice(2)))) throw new Error('Parche contiene una ruta insegura');
-    } else if (line.startsWith('rename from ') || line.startsWith('rename to ') || line.startsWith('copy from ') || line.startsWith('copy to ')) {
-      if (!isSafePatchPath(line.replace(/^(rename|copy) (from|to) /, ''))) throw new Error('Parche contiene una ruta insegura');
+function mentionedAntigravityPaths(goal, step) {
+  const paths = new Set();
+  const text = [goal, step.title, step.task, ...(step.inputs || []), step.expected_output].filter(Boolean).join('\n');
+  const pathPattern = /(?:[a-zA-Z0-9_@-]+\/)*[a-zA-Z0-9_@-]+\.[a-zA-Z0-9_-]+/g;
+  for (const path of text.match(pathPattern) || []) {
+    if (isSafeAntigravityPath(path)) paths.add(path);
+    if (paths.size === MAX_ANTIGRAVITY_FILES) break;
+  }
+  return [...paths];
+}
+
+async function antigravityWorkspaceFiles(goal, step, workspace) {
+  const files = [];
+  for (const path of mentionedAntigravityPaths(goal, step)) {
+    const target = await resolveSafeWorkspacePath(workspace, path);
+    try {
+      const content = await readFile(target, 'utf8');
+      files.push({ path, content: Buffer.byteLength(content, 'utf8') <= MAX_ANTIGRAVITY_FILE_BYTES ? content : 'archivo existente excede 200 KB; contenido no incluido' });
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      files.push({ path, content: 'archivo nuevo' });
     }
   }
-  if (!diffCount) throw new Error('Parche unificado inválido');
-  return patch;
+  return files;
 }
 
-async function applyAntigravityDiff({ patch, dir, stepId, workspace, runner, signal }) {
-  validateUnifiedDiff(patch);
-  const patchPath = join(dir, `${stepId}.antigravity.patch`);
-  await writeFile(patchPath, patch, { mode: 0o600 });
-  try {
-    const result = await runner({
-      command: 'git',
-      args: ['apply', '--whitespace=nowarn', patchPath],
-      cwd: workspace,
-      timeoutMs: 10000,
-      signal,
-    });
-    if (result.cancelled) throw new Error('Cancelado');
-    if (result.code !== 0 || result.error) throw new Error(`No se pudo aplicar el parche de Antigravity: ${result.error || result.stderr?.trim() || 'git apply falló'}`);
-  } finally {
-    await unlink(patchPath).catch(() => {});
+function antigravityPrompt(basePrompt, files) {
+  const workspaceFiles = files.length
+    ? `\n<archivos_actuales_del_workspace>\n${files.map(({ path, content }) => `### FILE: ${path}\n${content}`).join('\n')}\n</archivos_actuales_del_workspace>`
+    : '';
+  return `${basePrompt}${workspaceFiles}\nNo uses herramientas. Responde SOLO con BLOQUES DE REEMPLAZO EXACTO. Por cada archivo usa exactamente una línea \`### FILE: <ruta relativa>\` y uno o más bloques:\n<<<<<<< SEARCH\n<texto exacto a buscar>\n=======\n<texto nuevo>\n>>>>>>> REPLACE\nPara crear un archivo nuevo usa SEARCH vacío. No incluyas explicación ni comandos.`;
+}
+
+export function extractAntigravityFiles(response) {
+  const files = [];
+  const text = String(response || '');
+  const headers = [...text.matchAll(/^### FILE: ([^\r\n]+)\r?$/gm)];
+  if (!headers.length) throw new Error('Respuesta de Antigravity sin bloques de reemplazo válidos');
+  if (text.slice(0, headers[0].index).trim()) throw new Error('Respuesta de Antigravity contiene texto fuera de los bloques de reemplazo');
+  for (let fileIndex = 0; fileIndex < headers.length; fileIndex += 1) {
+    const header = headers[fileIndex];
+    const start = header.index + header[0].length + (text[header.index + header[0].length] === '\n' ? 1 : 0);
+    const end = fileIndex + 1 < headers.length ? headers[fileIndex + 1].index : text.length;
+    const body = text.slice(start, end);
+    const blocks = [];
+    const block = /^<<<<<<< SEARCH\r?\n([\s\S]*?)^=======\r?\n([\s\S]*?)^>>>>>>> REPLACE\r?$(?:\n)?/gm;
+    let cursor = 0;
+    let match;
+    while ((match = block.exec(body))) {
+      if (body.slice(cursor, match.index).trim()) throw new Error(`Bloque de reemplazo inválido en ${header[1]}`);
+      blocks.push({ search: match[1], replace: match[2] });
+      cursor = block.lastIndex;
+    }
+    if (!blocks.length || body.slice(cursor).trim()) throw new Error(`Bloques de reemplazo inválidos para ${header[1]}`);
+    files.push({ path: header[1], blocks });
+  }
+  return files;
+}
+
+export async function writeAntigravityFiles({ files, workspace }) {
+  if (!files.length) throw new Error('Respuesta de Antigravity sin bloques de archivo válidos');
+  if (files.length > MAX_ANTIGRAVITY_FILES) throw new Error('Respuesta de Antigravity excede 10 archivos');
+
+  const targets = [];
+  const seen = new Set();
+  for (const file of files) {
+    if (!isSafeAntigravityPath(file.path)) throw new Error(`Ruta insegura de Antigravity: ${file.path}`);
+    if (seen.has(file.path)) throw new Error(`Ruta duplicada de Antigravity: ${file.path}`);
+    seen.add(file.path);
+    const target = await resolveSafeWorkspacePath(workspace, file.path);
+    let content;
+    try {
+      content = await readFile(target, 'utf8');
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      content = '';
+    }
+    for (let blockIndex = 0; blockIndex < file.blocks.length; blockIndex += 1) {
+      const { search, replace } = file.blocks[blockIndex];
+      const blockLabel = `bloque ${blockIndex + 1} de ${file.path}`;
+      const matchIndex = search ? content.indexOf(search) : (content === '' ? 0 : -1);
+      if (matchIndex === -1) {
+        if (!search && content) throw new Error(`SEARCH aparece más de una vez en ${blockLabel}`);
+        throw new Error(`SEARCH no aparece en ${blockLabel}`);
+      }
+      if (search && content.indexOf(search, matchIndex + search.length) !== -1) throw new Error(`SEARCH aparece más de una vez en ${blockLabel}`);
+      content = `${content.slice(0, matchIndex)}${replace}${content.slice(matchIndex + search.length)}`;
+    }
+    if (Buffer.byteLength(content, 'utf8') > MAX_ANTIGRAVITY_FILE_BYTES) throw new Error(`Archivo de Antigravity excede 200 KB: ${file.path}`);
+    targets.push({ path: file.path, content, target });
+  }
+  for (const { path, content, target } of targets) {
+    await mkdir(dirname(target), { recursive: true });
+    await resolveSafeWorkspacePath(workspace, path);
+    await writeFile(target, content, 'utf8');
   }
 }
 
@@ -349,10 +402,8 @@ export async function executePlan({
         }
 
         const before = await getGitStatus(workspace, { runner, signal: run.controller.signal });
-        let prompt = buildStepPrompt(step, dependencyOutputs, { skillRules: buildSkillRulesForRole(run.memory?.skills, step.role, { goal: run.goal }), goal: run.goal });
-        if (writer === 'antigravity') {
-          prompt += '\nNo uses herramientas. Responde SOLO con un bloque ```diff de formato git diff unificado, con rutas relativas al workspace. No incluyas explicación ni comandos.';
-        }
+        const prompt = buildStepPrompt(step, dependencyOutputs, { skillRules: buildSkillRulesForRole(run.memory?.skills, step.role, { goal: run.goal }), goal: run.goal });
+        const workspaceFiles = writer === 'antigravity' ? await antigravityWorkspaceFiles(`${run.goal}\n${plan.goal || ''}`, step, workspace) : [];
         const callWriter = agent => {
           const connector = agent === 'claude' ? claude : (agent === 'antigravity' ? antigravity : (agent === 'codex-2' ? codex2 : codex));
           if (!connector) throw new Error(`Conector no disponible para ${agent}`);
@@ -361,7 +412,7 @@ export async function executePlan({
           const opts = agent === 'antigravity'
             ? { workspace, mode: 'accept-edits', effort: effortW, model: step.model ?? ANTIGRAVITY_CODING_MODEL }
             : { workspace, sandbox: 'workspace-write', effort: effortW, model: step.model ?? null };
-          return connector.run(prompt, { ...opts, timeoutMs: stepTimeoutForLevel(level, stepTimeoutMs), signal: run.controller.signal });
+          return connector.run(agent === 'antigravity' ? antigravityPrompt(prompt, workspaceFiles) : prompt, { ...opts, timeoutMs: stepTimeoutForLevel(level, stepTimeoutMs), signal: run.controller.signal });
         };
         let res = null;
         let usedWriter = writer;
@@ -374,9 +425,10 @@ export async function executePlan({
             const r = await callWriter(candidate);
             if (r?.error || r?.ok === false) throw new Error(r.error || 'agente sin respuesta válida');
             if (candidate === 'antigravity') {
-              const patch = extractUnifiedDiff(r.untrustedResponse || r.output || '');
-              if (!patch) throw new Error('respuesta vacía del agente sin diff');
-              await applyAntigravityDiff({ patch, dir, stepId: step.id, workspace, runner, signal: run.controller.signal });
+              const response = r.untrustedResponse || r.output || '';
+              if (!String(response).trim()) throw new Error('respuesta vacía del agente sin cambios');
+              const files = extractAntigravityFiles(response);
+              await writeAntigravityFiles({ files, workspace });
             }
             // Respuesta vacía y sin cambios: el agente no hizo nada, así que se pasa al siguiente candidato.
             if (!String(r.untrustedResponse || r.output || '').trim()) {
