@@ -20,9 +20,9 @@ Ejecuta:
 node scripts/self-improve.mjs --tasks docs/self-improve/tareas-ejemplo.json [--max-attempts 2] [--dry-run]
 ```
 
-`--dry-run` no crea ni ejecuta el run; muestra la tarea prevista. `--max-attempts` limita los reintentos (2 por defecto).
+`--dry-run` no crea ni ejecuta el run; muestra la tarea prevista. `--max-attempts` limita los intentos totales, incluido el primero (2 por defecto: como máximo un reintento).
 
-La compuerta de `scripts/self-improve.mjs` y `server/src/selfimprove/gate.js` trabaja sobre una copia: obtiene el parche, lo aplica a una copia limpia y allí ejecuta pruebas y `build`. También exige revisión: la primera línea debe ser `VEREDICTO: APROBADO` o `VEREDICTO: CORREGIR`; este último requiere una línea `DEFECTO: ...`. Rechaza zonas protegidas, posibles secretos, más de cinco archivos o comprobaciones fallidas. Su máximo resultado es `ready_for_review`: nunca hace merge a `main`.
+La compuerta de `scripts/self-improve.mjs` y `server/src/selfimprove/gate.js` trabaja sobre una copia: obtiene el parche, lo aplica a una copia limpia y allí ejecuta pruebas y `build`. La tarea de ejemplo incluye un paso de revisión; un plan personalizado sin paso `role: "review"` se acepta sin revisión. La revisión exige que la primera línea sea `VEREDICTO: APROBADO` o `VEREDICTO: CORREGIR`; este último requiere una línea `DEFECTO: ...`. Rechaza zonas protegidas, posibles secretos, más de cinco archivos o comprobaciones fallidas. Su máximo resultado es `ready_for_review`: nunca hace merge a `main`.
 
 Los reportes quedan en `reports/self-improve/report-*.json` y los parches en `reports/self-improve/*.diff`. El registro encadenado está en `reports/self-improve/ledger.jsonl`.
 
