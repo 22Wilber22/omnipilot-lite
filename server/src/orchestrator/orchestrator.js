@@ -340,7 +340,6 @@ export async function startRun(
         assertNotCancelled,
         assertWorkspaceSafe,
         agentRegistry,
-        enforceBudget,
         settingsSnapshot,
         stepTimeoutMs: AGENT_STEP_TIMEOUT_MS,
       });
@@ -441,16 +440,15 @@ async function runCodexFlow({ run, dir, workspace, codex, antigravity, antigravi
   }
 
   async function assertAgentPermitted(step, agentId, capability, permission) {
-    if (enforceBudget && isUsdBudgetExceeded(run.usage)) {
-      const message = `Presupuesto USD alcanzado ($${run.usage.costUsd.toFixed(4)} / $${run.usage.budgetUsd})`;
-      await logEvent('step.failed', message, {
+    // El presupuesto USD solo avisa: no detiene el paso (el tope de tokens sí frena).
+    if (isUsdBudgetExceeded(run.usage)) {
+      await logEvent('budget.warning', `Presupuesto USD superado ($${run.usage.costUsd.toFixed(4)} / $${run.usage.budgetUsd}); el paso continúa`, {
         step,
         agent: `${agentId}-${step}`,
-        reason: 'budget_usd_exceeded',
+        reason: 'budget_usd_warning',
         costUsd: run.usage.costUsd,
         budgetUsd: run.usage.budgetUsd,
       });
-      throw new Error(message);
     }
     if (canAgentRun(agentId, capability, permission, agentRegistry)) return;
     const message = `Agente no permitido: ${agentId} (${capability} / ${permission})`;

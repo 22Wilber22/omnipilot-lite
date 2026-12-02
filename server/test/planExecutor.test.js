@@ -278,7 +278,7 @@ describe('executePlan (Fase 1)', () => {
     expect(failedEvent?.reason).toBe('provider_disabled');
   });
 
-  it('detiene antes del siguiente paso con budget_usd_exceeded usando providerSettings', async () => {
+  it('avisa con budget.warning al superar el presupuesto USD y no detiene el siguiente paso', async () => {
     let codexCalled = false;
     const antigravity = {
       async run() {
@@ -302,10 +302,9 @@ describe('executePlan (Fase 1)', () => {
       },
     });
 
-    expect(run.status).toBe('failed');
-    expect(codexCalled).toBe(false);
-    const failedEvent = run.events.find(e => e.type === 'step.failed' && e.step === 's2');
-    expect(failedEvent?.reason).toBe('budget_usd_exceeded');
+    expect(codexCalled).toBe(true);
+    expect(run.events.some(e => e.type === 'step.failed' && e.reason === 'budget_usd_exceeded')).toBe(false);
+    expect(run.events.some(e => e.type === 'budget.warning' && e.reason === 'budget_usd_warning')).toBe(true);
   });
 
   it('detiene el run si un paso read-only (plan) modifica archivos del workspace', async () => {
