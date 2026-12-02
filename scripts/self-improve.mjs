@@ -252,6 +252,15 @@ async function main() {
     process.exit(1);
   }
   const tasks = JSON.parse(await readFile(config.tasksFile, 'utf8'));
+  // Antes de clonar nada: la API local debe responder con el token; así no quedan copias huérfanas.
+  if (!config.dryRun) {
+    try {
+      await api('GET', '/api/settings');
+    } catch (err) {
+      console.error(`La API local no responde con el token: ${sanitizeOutput(err.message)}`);
+      process.exit(1);
+    }
+  }
   // El id se usa en nombres de carpeta y archivo: solo caracteres seguros, sin rutas.
   const badTask = tasks.find(task => !/^[a-zA-Z0-9_-]{1,40}$/.test(String(task.id ?? '')));
   if (badTask) {

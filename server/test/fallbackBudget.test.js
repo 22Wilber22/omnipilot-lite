@@ -53,4 +53,33 @@ describe('respaldo de agentes respeta el tope de tokens', () => {
     const s1Json = JSON.parse(await readFile(join(root, run.id, 'steps', 's1.json'), 'utf8'));
     expect(s1Json.status).toBe('failed');
   });
+
+  it('codex-2 no escribe cuando codex comparte el tope de tokens en 100%', async () => {
+    let codex2Calls = 0;
+    const codex2 = {
+      async run() {
+        codex2Calls += 1;
+        return { ok: true, output: 'hecho' };
+      },
+    };
+    const runner = async (opts) => {
+      if (opts?.command === 'git') return runProcess(opts);
+      return { code: 0, stdout: 'ok', stderr: '' };
+    };
+    const plan = {
+      goal: 'Probar codex-2 con tope',
+      steps: [
+        { id: 's1', role: 'implement', agent: 'codex-2', model: null, title: 'Implementar', prompt: 'Cambia README.md.', depends_on: [] },
+        { id: 's2', role: 'verify', agent: 'local-verifier', model: null, title: 'Verificar', prompt: 'test', depends_on: ['s1'] },
+      ],
+      acceptance: 'test',
+    };
+
+    const run = createRun('Probar codex-2 con tope', 'codex', { type: 'template' }, { codex: 1000 }, [], { executionPlan: plan });
+    recordProviderUsage(run.usage, 'codex', 1000);
+    await startRun(run, root, { codex: { async run() { return { ok: true, output: 'x' }; } }, codex2, antigravityValidated: false, runner });
+
+    expect(codex2Calls).toBe(0);
+    expect(run.status).toBe('failed');
+  });
 });
