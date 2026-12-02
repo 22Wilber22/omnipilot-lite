@@ -143,7 +143,7 @@ async function attemptTask(task, attempt, feedback) {
     risks: [],
     steps: [
       { id: 's1', agent: 'codex', role: 'implement', task: goal.slice(0, 600), depends_on: [], inputs: [], expected_output: 'cambio mínimo en los archivos indicados' },
-      { id: 's2', agent: 'antigravity', role: 'review', task: 'Revisa solo lectura el diff completo (git diff HEAD, incluye cambios en stage) contra la meta; no toques otros archivos. No ejecutes pruebas ni build: el verificador los corre aparte; no reportes fallos del entorno. Mira el texto que ve el usuario: símbolos duplicados (p. ej. "$" antes de una función que ya pone la unidad), NaN o undefined. Primera línea: "VEREDICTO: APROBADO" o "VEREDICTO: CORREGIR". Si CORREGIR, segunda línea: "DEFECTO: <qué arreglar en una frase>".', depends_on: ['s1'], inputs: [], expected_output: 'línea VEREDICTO, y línea DEFECTO solo si es CORREGIR' },
+      { id: 's2', agent: 'codex', role: 'review', task: 'Revisa solo lectura el diff completo (git diff HEAD, incluye cambios en stage) contra la meta; no toques otros archivos. No ejecutes pruebas ni build: el verificador los corre aparte; no reportes fallos del entorno. Mira el texto que ve el usuario: símbolos duplicados (p. ej. "$" antes de una función que ya pone la unidad), NaN o undefined. Primera línea: "VEREDICTO: APROBADO" o "VEREDICTO: CORREGIR". Si CORREGIR, segunda línea: "DEFECTO: <qué arreglar en una frase>".', depends_on: ['s1'], inputs: [], expected_output: 'línea VEREDICTO, y línea DEFECTO solo si es CORREGIR' },
       { id: 's3', agent: 'local-verifier', role: 'verify', task: 'Ejecutar la prueba de aceptación permitida.', depends_on: ['s2'], inputs: [], expected_output: 'resultado' },
     ],
   };

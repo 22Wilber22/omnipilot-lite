@@ -16,6 +16,10 @@ describe('pickReviewer', () => {
     expect(pickReviewer('review', 'antigravity', 'antigravity')).toBe('codex');
   });
 
+  it('si los otros revisores están desactivados, el escritor revisa (Codex)', () => {
+    expect(pickReviewer('review', 'codex', 'codex')).toBe('codex');
+  });
+
   it('mantiene el preferido si es otro agente', () => {
     expect(pickReviewer('review', 'claude', 'antigravity')).toBe('claude');
   });
