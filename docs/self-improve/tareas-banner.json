@@ -1,0 +1,7 @@
+[
+  {
+    "id": "pista-tope",
+    "goal": "En web/src/components/UsageBar.jsx, cambia el texto de la pista del nivel para que diga que el tope de tokens es informativo y no detiene al proveedor. No toques otros archivos.",
+    "acceptance": "build"
+  }
+]
