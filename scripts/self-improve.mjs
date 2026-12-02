@@ -92,6 +92,18 @@ async function runChecks(copy, patchFile) {
   return { passed: true, text: '' };
 }
 
+// Tokens por proveedor del run (la API ya los acumula en run.usage). Sin run, devuelve null.
+function tokensByProvider(run) {
+  const usage = run?.usage;
+  if (!usage) return null;
+  const out = {};
+  for (const name of ['codex', 'antigravity', 'claude']) {
+    out[name] = Number(usage[name]?.tokens ?? 0);
+  }
+  out.total = out.codex + out.antigravity + out.claude;
+  return out;
+}
+
 async function waitForRun(runId, timeoutMs = 25 * 60 * 1000) {
   const started = Date.now();
   for (;;) {
@@ -119,7 +131,7 @@ async function attemptTask(task, attempt, feedback) {
     risks: [],
     steps: [
       { id: 's1', agent: 'antigravity', role: 'implement', task: goal.slice(0, 600), depends_on: [], inputs: [], expected_output: 'cambio mínimo en los archivos indicados' },
-      { id: 's2', agent: 'antigravity', role: 'review', task: 'Revisa solo lectura el diff completo (git diff) contra la meta; no toques otros archivos. Mira el texto que ve el usuario: símbolos duplicados (p. ej. "$" antes de una función que ya pone la unidad), NaN o undefined. Primera línea: "VEREDICTO: APROBADO" o "VEREDICTO: CORREGIR". Si CORREGIR, segunda línea: "DEFECTO: <qué arreglar en una frase>".', depends_on: ['s1'], inputs: [], expected_output: 'línea VEREDICTO, y línea DEFECTO solo si es CORREGIR' },
+      { id: 's2', agent: 'antigravity', role: 'review', task: 'Revisa solo lectura el diff completo (git diff HEAD, incluye cambios en stage) contra la meta; no toques otros archivos. Mira el texto que ve el usuario: símbolos duplicados (p. ej. "$" antes de una función que ya pone la unidad), NaN o undefined. Primera línea: "VEREDICTO: APROBADO" o "VEREDICTO: CORREGIR". Si CORREGIR, segunda línea: "DEFECTO: <qué arreglar en una frase>".', depends_on: ['s1'], inputs: [], expected_output: 'línea VEREDICTO, y línea DEFECTO solo si es CORREGIR' },
       { id: 's3', agent: 'local-verifier', role: 'verify', task: 'Ejecutar la prueba de aceptación permitida.', depends_on: ['s2'], inputs: [], expected_output: 'resultado' },
     ],
   };
@@ -217,7 +229,7 @@ async function runTask(task) {
       testErrorText: checks.text,
       review,
     });
-    const record = { task: task.id, attempt, runId: result.run?.id ?? null, status: result.run?.status ?? null, changedFiles, testsPassed: checks.passed, reviewVerdict: review.verdict, verdict, patchFile };
+    const record = { task: task.id, attempt, runId: result.run?.id ?? null, status: result.run?.status ?? null, changedFiles, testsPassed: checks.passed, reviewVerdict: review.verdict, verdict, patchFile, tokens: tokensByProvider(result.run) };
     records.push(record);
     await mkdir(config.outDir, { recursive: true });
     await appendLedger(join(config.outDir, 'ledger.jsonl'), record);
