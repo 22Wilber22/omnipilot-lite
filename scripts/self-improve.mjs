@@ -85,8 +85,8 @@ async function runChecks(copy, patchFile) {
     try {
       await exec('npm', ['run', script, ...(script === 'test' ? ['--', '--run'] : [])], { cwd: copy, timeout: 10 * 60 * 1000, maxBuffer: 20 * 1024 * 1024 });
     } catch (err) {
-      const output = `${err.stdout || ''}\n${err.stderr || ''}`;
-      return { passed: false, text: `${script} falló (código ${err.code ?? '?'}): ${sanitizeOutput(output)}` };
+      const output = `${err.stdout || ''}\n${err.stderr || ''}`.trim() || err.message || `señal ${err.signal ?? 'desconocida'}`;
+      return { passed: false, text: `${script} falló (código ${err.code ?? err.signal ?? '?'}): ${sanitizeOutput(output)}` };
     }
   }
   return { passed: true, text: '' };
@@ -97,10 +97,15 @@ function tokensByProvider(run) {
   const usage = run?.usage;
   if (!usage) return null;
   const out = {};
+  let total = 0;
   for (const name of ['codex', 'antigravity', 'claude']) {
-    out[name] = Number(usage[name]?.tokens ?? 0);
+    const raw = usage[name]?.tokens;
+    // null = el proveedor no reportó tokens; no es lo mismo que 0.
+    const value = raw === null || raw === undefined || !Number.isFinite(Number(raw)) ? null : Number(raw);
+    out[name] = value;
+    total += value ?? 0;
   }
-  out.total = out.codex + out.antigravity + out.claude;
+  out.total = total;
   return out;
 }
 
@@ -176,8 +181,10 @@ async function readReview(runId, reviewIds) {
     }
   }
   const verdict = verdicts.includes("CORREGIR") ? "CORREGIR" : verdicts.every(v => v === "APROBADO") ? "APROBADO" : null;
-  const text = texts.join(" | ")
-    .split("\n").filter(line => !containsSecretPattern(line)).join(" ")
+  // Filtra líneas con secretos dentro de cada revisión, para no borrar líneas de otra.
+  const text = texts
+    .map(t => t.split("\n").filter(line => !containsSecretPattern(line)).join(" "))
+    .join(" | ")
     .split(homedir()).join("~")
     .slice(0, 300);
   return { present: true, verdict, text };
