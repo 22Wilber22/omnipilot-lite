@@ -41,6 +41,7 @@ export default function PlanCard({
   busy = false,
   onApprove,
   onCancel,
+  onChange,
 }) {
   const [editing, setEditing] = useState(false);
   const [draftSteps, setDraftSteps] = useState(() => (Array.isArray(plan?.steps) ? cloneSteps(plan.steps) : []));
@@ -201,7 +202,10 @@ export default function PlanCard({
             <button
               type="button"
               className="secondary sm"
-              onClick={() => setEditing(v => !v)}
+              onClick={() => {
+                if (editing) onChange?.(buildEditedPlan());
+                setEditing(v => !v);
+              }}
               disabled={busy}
             >
               {editing ? 'Listo' : 'Editar'}

@@ -150,6 +150,26 @@ async function hasGitMetadata(sourceDir) {
   }
 }
 
+// Lista las carpetas de primer nivel que tienen package.json, sin ocultas ni symlinks.
+export async function listLocalProjects({ projectsRoot } = {}) {
+  const root = await resolveProjectsRoot(projectsRoot);
+  const entries = await readdir(root, { withFileTypes: true });
+  const projects = [];
+  for (const entry of entries) {
+    if (entry.name.startsWith('.') || isExcludedProjectPath(entry.name)) continue;
+    if (!entry.isDirectory()) continue;
+    const dir = join(root, entry.name);
+    try {
+      const stats = await lstat(join(dir, 'package.json'));
+      if (!stats.isFile()) continue;
+    } catch {
+      continue;
+    }
+    projects.push({ projectPath: entry.name, name: entry.name });
+  }
+  return projects.sort((a, b) => a.name.localeCompare(b.name, 'es'));
+}
+
 export async function inspectLocalProject({ projectsRoot, projectPath }) {
   const project = await resolveProject(projectsRoot, projectPath);
   const packageInfo = await readPackage(project.sourceDir);

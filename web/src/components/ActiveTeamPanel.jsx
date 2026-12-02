@@ -34,7 +34,7 @@ export default function ActiveTeamPanel({
     antigravity: 'Antigravity',
     claude: 'Claude',
   }[chatSettings?.chatProvider] || 'Automático';
-  const tokenLevelLabel = `Detalle de planes: ${formatTokenLevel(chatSettings?.tokenLevel)}`;
+  const tokenLevelLabel = `Uso: ${formatTokenLevel(chatSettings?.tokenLevel)}`;
 
   return (
     <div className="team-list">
@@ -42,7 +42,7 @@ export default function ActiveTeamPanel({
         Conversación: <strong>{chatProviderLabel}</strong> · {tokenLevelLabel}
       </div>
 
-      {savedProjectConfig && (
+      {savedProjectConfig && onOpenProjectPicker && (
         <button
           type="button"
           className="project-chip-btn full"

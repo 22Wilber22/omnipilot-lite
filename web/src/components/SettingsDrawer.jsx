@@ -155,7 +155,7 @@ export default function SettingsDrawer({
                 </select>
               </div>
               <div className="kv-row">
-                <label htmlFor="token-level">Detalle de los planes</label>
+                <label htmlFor="token-level">Uso</label>
                 <select
                   id="token-level"
                   value={chatSettings?.tokenLevel || 'low'}

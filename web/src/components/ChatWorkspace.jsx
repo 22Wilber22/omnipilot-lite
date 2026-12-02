@@ -327,7 +327,7 @@ export default function ChatWorkspace({
                 <div><dt>Prueba de aceptación</dt><dd className="mono-inline">{evidencePayload.pruebaDeAceptacion}</dd></div>
                 <div><dt>Duración</dt><dd className="mono-inline">{evidencePayload.duracion}</dd></div>
                 <div>
-                  <dt>Consumo local (Codex / Antigravity / Claude)</dt>
+                  <dt>Uso por agente (Codex / Antigravity / Claude)</dt>
                   <dd className="mono-inline">
                     Codex — Tokens usados: {codexTokensText}
                     {effectiveUsage?.codex?.budget ? ` / Límite: ${effectiveUsage.codex.budget.toLocaleString()}` : ''}
@@ -337,7 +337,7 @@ export default function ChatWorkspace({
                     {' · '}
                     Claude — Tokens usados: {claudeTokensText}
                     {effectiveUsage?.claude?.budget ? ` / Límite: ${effectiveUsage.claude.budget.toLocaleString()}` : ''}
-                    {` · Detalle de planes: ${tokenLevelName}`}
+                    {` · Uso: ${tokenLevelName}`}
                   </dd>
                 </div>
                 <div><dt>Estado final</dt><dd>{resultLabel}</dd></div>

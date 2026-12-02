@@ -11,7 +11,7 @@ const LEVEL_META = {
 
 export default function UsageBar({
   usage,
-  label = 'Consumo local',
+  label = 'Uso por agente',
   tokenLevel = 'low',
   isRunning = false,
 }) {
@@ -25,8 +25,8 @@ export default function UsageBar({
   const levelName = formatTokenLevel(tokenLevel);
 
   const tipText = hasBudget
-    ? `Límite del nivel: ${usage.budget.toLocaleString()} tokens. No representa la cuota restante de tu proveedor.`
-    : 'Consumo reportado por el servidor para esta ejecución.';
+    ? `Límite: ${usage.budget.toLocaleString()} tokens. No representa la cuota restante de tu proveedor.`
+    : 'Uso reportado por el servidor para esta ejecución.';
 
   return (
     <div className="usage-wrap tip-wrap" tabIndex={0} aria-label={`${label}: Tokens usados ${tokensDisplay}`}>
@@ -38,7 +38,7 @@ export default function UsageBar({
       </div>
       <div className="usage-head">
         <span className="muted">
-          Detalle de planes: {levelName}
+          Uso: {levelName}
           {hasBudget ? ` · Límite: ${usage.budget.toLocaleString()}` : ''}
         </span>
       </div>

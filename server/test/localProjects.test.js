@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import {
   copyLocalProject,
   inspectLocalProject,
+  listLocalProjects,
   validateLocalProjectSource,
 } from '../src/projects/localProjects.js';
 import { createRun, startRun } from '../src/orchestrator/orchestrator.js';
@@ -157,5 +158,28 @@ describe('proyectos locales permitidos', () => {
     expect(memory.acceptance).toBe('npm run test');
     expect(memory.steps.at(-1).files).toContain('value.js');
     expect(run.events.some(event => event.type === 'verification.completed' && event.passed)).toBe(true);
+  });
+});
+
+describe('listado de proyectos locales', () => {
+  it('lista solo carpetas visibles con package.json, ordenadas por nombre', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'omni-list-'));
+    try {
+      await mkdir(join(root, 'beta'));
+      await writeFile(join(root, 'beta', 'package.json'), '{"name":"beta","scripts":{}}');
+      await mkdir(join(root, 'alfa'));
+      await writeFile(join(root, 'alfa', 'package.json'), '{"name":"alfa","scripts":{}}');
+      await mkdir(join(root, 'sin-paquete'));
+      await mkdir(join(root, '.oculto'));
+      await writeFile(join(root, '.oculto', 'package.json'), '{}');
+      await writeFile(join(root, 'notas.txt'), 'x');
+      const projects = await listLocalProjects({ projectsRoot: root });
+      expect(projects).toEqual([
+        { projectPath: 'alfa', name: 'alfa' },
+        { projectPath: 'beta', name: 'beta' },
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
