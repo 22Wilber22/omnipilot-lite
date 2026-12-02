@@ -141,6 +141,8 @@ export function buildActivityMessages(events = []) {
       });
     } else if (ev.type === 'log' && ev.fallback) {
       list.push({ id: ev.seq, actor: 'OmniPilot', kind: 'warn', text: ev.message, time: ev.at.slice(11, 19) });
+    } else if (ev.type === 'budget.warning') {
+      list.push({ id: ev.seq, actor: 'OmniPilot', kind: 'warn', text: ev.message, time: ev.at.slice(11, 19) });
     } else if (ev.type === 'files.changed') {
       const changeAgent = ev.agent || (ev.step ? stepActors[ev.step] : '') || lastWriterAgent || 'codex';
       const { actor, kind } = resolveActivityActor(changeAgent);

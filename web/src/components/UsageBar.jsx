@@ -6,7 +6,7 @@ const LEVEL_META = {
   low: { label: 'Consumo bajo', cls: 'ok' },
   medium: { label: 'Consumo medio', cls: 'warn' },
   high: { label: 'Consumo alto', cls: 'danger' },
-  limit: { label: 'Límite informativo excedido', cls: 'danger' },
+  limit: { label: 'Tope alcanzado · proveedor pausado', cls: 'danger' },
 };
 
 export default function UsageBar({

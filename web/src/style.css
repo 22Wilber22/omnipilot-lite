@@ -306,3 +306,19 @@ button.danger { background: #93000a; color: #ffdad6; }
   .run-source-summary small { grid-column: auto; }
   .evidence-dl dd { text-align: left; }
 }
+
+/* Banner de estado del run (ExecutionView): ok, fail, wait */
+.banner {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--outline);
+  background: var(--surface-low);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.banner.ok { border-color: var(--success); color: var(--success-soft); background: rgba(16, 185, 129, 0.08); }
+.banner.fail { border-color: var(--error); color: var(--error); background: rgba(255, 180, 171, 0.08); }
+.banner.wait { border-color: var(--amber); color: var(--amber-soft); background: rgba(245, 158, 11, 0.08); }

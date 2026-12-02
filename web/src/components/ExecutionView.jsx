@@ -55,6 +55,8 @@ export default function ExecutionView({ run, events, quality, onCancel, onNewTas
   const lastStarted = [...events].reverse().find(e => e.type === 'step.started');
   const activeStep = isRunning ? (lastStarted?.step ?? 'implement') : '';
   const fallbackEvent = events.find(e => e.type === 'log' && e.fallback);
+  // El aviso más reciente, para que un 100% no quede oculto por uno anterior.
+  const budgetEvent = [...events].reverse().find(e => e.type === 'budget.warning');
 
   const modifiedFiles = [...new Set([
     ...events.filter(e => e.type === 'files.changed').flatMap(e => e.files ?? []),
@@ -121,6 +123,12 @@ export default function ExecutionView({ run, events, quality, onCancel, onNewTas
         <button type="button" className="danger" onClick={onCancel} disabled={busy}>
           Cancelar ejecución
         </button>
+      )}
+
+      {budgetEvent && (
+        <div className="banner wait" role="status">
+          <strong>Aviso de presupuesto:</strong> {budgetEvent.message}
+        </div>
       )}
 
       {isTerminal && (
