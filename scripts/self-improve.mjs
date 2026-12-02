@@ -3,7 +3,7 @@
 // Uso: node scripts/self-improve.mjs --tasks <tareas.json> [--max-attempts 2] [--dry-run]
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,6 +42,7 @@ async function api(method, path, body, { text = false } = {}) {
     method,
     headers: { 'X-Omni-Token': await token(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(60 * 1000),
   });
   if (!res.ok) throw new Error(`${method} ${path} → ${res.status}: ${(await res.text()).slice(0, 300)}`);
   return text ? res.text() : res.json();
@@ -49,10 +50,16 @@ async function api(method, path, body, { text = false } = {}) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+// Copias creadas en el intento actual; se borran aunque el intento falle antes de devolver resultado.
+const createdCopies = [];
+
 async function cloneCopy(name) {
   const dest = join(config.projectsRoot, name);
   await mkdir(config.projectsRoot, { recursive: true });
+  createdCopies.push(dest);
   await exec('git', ['clone', '--quiet', '--local', repoRoot, dest]);
+  // La copia no debe poder empujar al repo fuente.
+  await exec('git', ['-C', dest, 'remote', 'remove', 'origin']);
   return dest;
 }
 
@@ -153,7 +160,7 @@ async function attemptTask(task, attempt, feedback) {
   const reviewIds = (plan.steps || []).filter(step => step.role === 'review').map(step => step.id);
   // El ejecutor no rellena run.error: el motivo real está en el último evento de error o paso fallido.
   const lastFailure = [...(run.events || [])].reverse().find(e => e.type === 'error' || e.type === 'step.failed');
-  const failure = lastFailure?.message ? String(lastFailure.message).slice(0, 300) : '';
+  const failure = lastFailure?.message ? sanitizeOutput(lastFailure.message) : '';
   return { name, copy, run, patch, reviewIds, failure };
 }
 
@@ -173,7 +180,7 @@ async function readReview(runId, reviewIds) {
       if (artifact.role !== "review" || artifact.status !== "completed") {
         return { present: true, verdict: null, text: `el paso ${id} no es una revisión completada` };
       }
-      const summary = String(artifact.summary || "");
+      const summary = sanitizeOutput(artifact.summary || "");
       texts.push(summary);
       verdicts.push(reviewVerdictFromText(summary));
     } catch {
@@ -199,18 +206,24 @@ async function runTask(task) {
       result = await attemptTask(task, attempt, feedback);
     } catch (err) {
       // Un error de API no detiene el bucle: se registra como intento fallido y se reintenta si quedan intentos.
-      result = { name: null, patch: '', run: null, error: err.message };
+      result = { name: null, patch: '', run: null, error: sanitizeOutput(err.message) };
     }
     if (config.dryRun) {
       records.push({ attempt, goal: result.goal, dryRun: true });
       break;
     }
     const patchFile = join(config.outDir, `${task.id}-${attempt}.diff`);
-    await mkdir(config.outDir, { recursive: true });
-    await writeFile(patchFile, result.patch || '', { mode: 0o600 });
-    const changedFiles = changedFilesFromPatch(result.patch || '');
-    const errorText = result.error || result.run?.error || result.failure || result.run?.summary || '';
     const secretHits = scanPatchForSecrets(result.patch || '').length;
+    await mkdir(config.outDir, { recursive: true });
+    if (secretHits === 0) await writeFile(patchFile, result.patch || '', { mode: 0o600 });
+    const changedFiles = changedFilesFromPatch(result.patch || '');
+    const errorText = sanitizeOutput([
+      result.error,
+      result.run?.error,
+      result.failure,
+      result.run?.summary,
+      secretHits > 0 ? 'parche no guardado: contiene secretos' : '',
+    ].filter(Boolean).join('\n'));
     // Las pruebas solo corren si hay un cambio completado y no hay secretos ni zonas protegidas.
     let checks = { passed: false, text: 'pruebas no ejecutadas' };
     const protectedHits = changedFiles.filter(isProtectedPath);
@@ -236,8 +249,9 @@ async function runTask(task) {
       testErrorText: checks.text,
       review,
     });
-    const record = { task: task.id, attempt, runId: result.run?.id ?? null, status: result.run?.status ?? null, changedFiles, testsPassed: checks.passed, reviewVerdict: review.verdict, verdict, patchFile, tokens: tokensByProvider(result.run) };
+    const record = { task: task.id, attempt, runId: result.run?.id ?? null, status: result.run?.status ?? null, changedFiles, testsPassed: checks.passed, reviewVerdict: review.verdict, verdict, patchFile: secretHits === 0 ? patchFile : null, tokens: tokensByProvider(result.run) };
     records.push(record);
+    for (const copy of createdCopies.splice(0)) await rm(copy, { recursive: true, force: true }).catch(() => {});
     await mkdir(config.outDir, { recursive: true });
     await appendLedger(join(config.outDir, 'ledger.jsonl'), record);
     if (verdict.decision !== 'retry') break;
