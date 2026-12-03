@@ -19,4 +19,15 @@ describe('buildStepPrompt meta del run', () => {
     const prompt = buildStepPrompt({ id: 's2', role: 'review', agent: 'codex', task: 'revisar', depends_on: [] }, {}, { goal: 'Cambiar el placeholder' });
     expect(prompt).toContain('Meta del run: Cambiar el placeholder');
   });
+
+  it('incluye el contexto persistente del proyecto', () => {
+    const prompt = buildStepPrompt({ id: 's1', role: 'implement', agent: 'codex', task: 'x', depends_on: [] }, {}, { projectContext: '# Contexto: demo\nScripts: test' });
+    expect(prompt).toContain('# Contexto: demo');
+  });
+
+  it('incluye la instrucción breve solo con modoAhorro activo', () => {
+    const step = { id: 's1', role: 'implement', agent: 'codex', task: 'x', depends_on: [] };
+    expect(buildStepPrompt(step, {}, { modoAhorro: true })).toContain('responde de forma corta');
+    expect(buildStepPrompt(step)).not.toContain('responde de forma corta');
+  });
 });

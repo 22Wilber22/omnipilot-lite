@@ -27,6 +27,14 @@ export const SKILL_CATALOG = Object.freeze({
     lockedOn: false,
     rule: 'Cambios enfocados: toca únicamente los archivos necesarios para resolver la tarea sin refactorizar código ajeno.',
   },
+  'ahorro-tokens': {
+    id: 'ahorro-tokens',
+    name: 'Ahorro de tokens',
+    description: 'Respuestas y contexto mínimos para cambios pequeños.',
+    roles: ['plan', 'implement', 'review', 'fix'],
+    lockedOn: false,
+    rule: 'Ahorro de tokens: responde solo con lo pedido, no repitas archivos ya enviados y no explores el proyecto completo.',
+  },
   'controlled-fix': {
     id: 'controlled-fix',
     name: 'Corrección controlada',

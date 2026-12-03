@@ -29,6 +29,7 @@ export const settingsSchema = z.object({
   chatModel: z.string().max(120).nullable().default(null),
   chatStyle: z.enum(['fast', 'detailed']).default('fast'),
   tokenLevel: z.enum(['low', 'medium', 'high']).default('low'),
+  modoAhorro: z.boolean().default(false),
   providers: z.object({
     codex: providerSettingsSchema.default({ ...DEFAULT_PROVIDERS.codex }),
     antigravity: providerSettingsSchema.default({ ...DEFAULT_PROVIDERS.antigravity }),
@@ -56,6 +57,7 @@ const settingsPatchSchema = z.object({
   chatModel: z.string().max(120).nullable().optional(),
   chatStyle: z.enum(['fast', 'detailed']).optional(),
   tokenLevel: z.enum(['low', 'medium', 'high']).optional(),
+  modoAhorro: z.boolean().optional(),
   providers: z.object({
     codex: providerPatchSchema.optional(),
     antigravity: providerPatchSchema.optional(),
@@ -70,6 +72,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   chatModel: null,
   chatStyle: 'fast',
   tokenLevel: 'low',
+  modoAhorro: false,
   providers: {
     codex: { ...DEFAULT_PROVIDERS.codex },
     antigravity: { ...DEFAULT_PROVIDERS.antigravity },

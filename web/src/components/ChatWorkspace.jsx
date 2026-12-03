@@ -3,10 +3,12 @@ import {
   IconCheck, IconDownload, IconFile, IconLogo, IconPlay, IconStop,
 } from './Icons.jsx';
 import { ChatMessage, StatusBadge } from './UiPrimitives.jsx';
+import { ProjectSelect } from './WorkflowUi.jsx';
 import TooltipInfo from './TooltipInfo.jsx';
 import ChatComposer from './ChatComposer.jsx';
 import OddDelegationCard from './OddDelegationCard.jsx';
 import PlanCard from './PlanCard.jsx';
+import QueuedMessages from './QueuedMessages.jsx';
 import {
   buildActivityMessages,
   formatProviderTokens,
@@ -48,12 +50,16 @@ export default function ChatWorkspace({
   connected, diagnostics, mode, chatSettings,
   composerText, setComposerText,
   messages, pendingAction, run, events, skills,
-  onSendMessage, onConvertToTask, onResolvePendingAction, onRetryMessage, onApprove, onCancel, onNewTask, onDownloadEvidence, onDownloadPatch, onOpenSettings,
-  projectConfig, showProjectPicker, onToggleProjectPicker,
+  onSendMessage, queue = [], onEditQueued, onCancelQueued, onQueueEditingChange, onConvertToTask, onResolvePendingAction, onRetryMessage, onApprove, onCancel, onNewTask, onDownloadEvidence, onDownloadPatch, onOpenSettings,
+  onLoadPatch, projectConfig, projects, selectedProjectId, onProjectChange, onFocusProject,
   sending, busy, error,
 }) {
   const endRef = useRef(null);
   const [dismissedRetries, setDismissedRetries] = useState(() => new Set());
+  const [patchOpen, setPatchOpen] = useState(false);
+  const [patchText, setPatchText] = useState('');
+  const [loadingPatch, setLoadingPatch] = useState(false);
+  const [patchError, setPatchError] = useState('');
   const agyAvailable = Boolean(diagnostics?.antigravity?.available);
   const isPending = run?.status === 'pending';
   const isRunning = run?.status === 'running';
@@ -64,9 +70,26 @@ export default function ChatWorkspace({
     endRef.current?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'end' });
   }, [messages.length, events.length, run?.status]);
 
+  useEffect(() => {
+    setPatchOpen(false);
+    setPatchText('');
+    setPatchError('');
+  }, [run?.id]);
+
   const activity = buildActivityMessages(events);
   const stepStatuses = buildStepProgressMap(events);
   const latestPlanMessageId = [...messages].reverse().find(m => m.plan)?.id ?? null;
+  // Cada ejecución pertenece al plan que la originó; un plan nuevo no hereda el estado de una ejecución anterior.
+  const runOwnerId = run ? (run.sourceMessageId ?? latestPlanMessageId) : null;
+  const planIsActive = isPending || isRunning;
+  // Un plan ya convertido en tarea tiene un mensaje posterior con runId; no debe volver a ofrecer acciones tras recargar.
+  const convertedPlanIds = new Set();
+  let laterRun = false;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const item = messages[i];
+    if (item.plan && laterRun) convertedPlanIds.add(item.id);
+    if (item.runId) laterRun = true;
+  }
   const modifiedFiles = [...new Set([
     ...events.filter(e => e.type === 'files.changed').flatMap(e => e.files ?? []),
     ...(run?.memory?.steps ?? []).flatMap(s => s.files ?? []),
@@ -102,6 +125,27 @@ export default function ChatWorkspace({
     estadoFinal: resultLabel,
   } : null;
 
+  async function handleTogglePatch() {
+    if (patchOpen) {
+      setPatchOpen(false);
+      return;
+    }
+    if (patchText) {
+      setPatchOpen(true);
+      return;
+    }
+    try {
+      setLoadingPatch(true);
+      setPatchError('');
+      setPatchText(await onLoadPatch?.(run.id) || 'No hay diferencias de texto disponibles.');
+      setPatchOpen(true);
+    } catch (e) {
+      setPatchError(e.message || 'No se pudieron cargar los cambios.');
+    } finally {
+      setLoadingPatch(false);
+    }
+  }
+
   return (
     <section className="chat-main" aria-label="Chat de trabajo">
       {!connected && (
@@ -121,8 +165,8 @@ export default function ChatWorkspace({
                 <span className={mode === 'codex' ? 'mode-pill real' : 'mode-pill demo'}>
                   {mode === 'codex' ? 'Ejecución local real' : 'Modo demostración'}
                 </span>
-                <button type="button" className="secondary sm" onClick={onToggleProjectPicker}>
-                  {showProjectPicker ? 'Ocultar proyecto' : 'Elegir proyecto'}
+                <button type="button" className="secondary sm" onClick={onFocusProject}>
+                  Elegir proyecto
                 </button>
               </span>
             )}
@@ -133,7 +177,7 @@ export default function ChatWorkspace({
 
         {projectConfig.savedConfig && (
           <div className="project-chip-bar">
-            <button type="button" className="project-chip-btn" onClick={onToggleProjectPicker}>
+            <button type="button" className="project-chip-btn" onClick={onFocusProject}>
               <IconFile /> Proyecto: {projectConfig.savedConfig.projectName} · prueba: {projectConfig.savedConfig.acceptanceScript}
               {projectConfig.savedConfig.targetScope ? ` · foco: ${projectConfig.savedConfig.targetScope}` : ''}
             </button>
@@ -149,10 +193,10 @@ export default function ChatWorkspace({
               {m.plan && (
                 <PlanCard
                   plan={m.plan}
-                  stepStatuses={run && m.id === latestPlanMessageId ? stepStatuses : undefined}
-                  canApprove={!run && m.id === latestPlanMessageId}
-                  canEdit={!run && m.id === latestPlanMessageId}
-                  canCancel={(!run && m.id === latestPlanMessageId) || (isRunning && m.id === latestPlanMessageId)}
+                  stepStatuses={run && m.id === runOwnerId ? stepStatuses : undefined}
+                  canApprove={!planIsActive && m.id === latestPlanMessageId && m.id !== runOwnerId && !convertedPlanIds.has(m.id)}
+                  canEdit={!planIsActive && m.id === latestPlanMessageId && m.id !== runOwnerId && !convertedPlanIds.has(m.id)}
+                  canCancel={(isRunning && m.id === runOwnerId) || (!planIsActive && m.id === latestPlanMessageId && m.id !== runOwnerId && !convertedPlanIds.has(m.id))}
                   busy={busy}
                   onApprove={editedPlan => onConvertToTask?.(m.id, editedPlan)}
                   onCancel={isRunning ? onCancel : undefined}
@@ -160,7 +204,7 @@ export default function ChatWorkspace({
               )}
               {(m.type === 'needs-project' || m.actions?.includes('select-project')) && (
                 <div className="inline-actions">
-                  <button type="button" className="primary sm" onClick={onToggleProjectPicker} disabled={busy}>
+                  <button type="button" className="primary sm" onClick={onFocusProject} disabled={busy}>
                     Seleccionar proyecto
                   </button>
                 </div>
@@ -276,7 +320,7 @@ export default function ChatWorkspace({
               )}
               {isTerminal && (
                 <button type="button" className="secondary" onClick={onNewTask}>
-                  Nueva tarea
+                  Nueva conversación
                 </button>
               )}
             </div>
@@ -295,18 +339,39 @@ export default function ChatWorkspace({
           <div className={`result-card ${run.status}`}>
             <div className="between">
               <strong className="result-title">
-                {run.status === 'completed' && <IconCheck />} {resultLabel}
+                {run.status === 'completed' && <IconCheck />} {run.status === 'completed' ? 'Listo' : 'No se pudo'}
               </strong>
               <span className="mono-tag">{formatDuration(run.startedAt, run.completedAt)} · {retries} reintentos</span>
             </div>
+            <p className="muted">{resultLabel}</p>
 
             {modifiedFiles.length > 0 && (
-              <div className="files-row">
-                {modifiedFiles.map(f => (
-                  <span key={f} className="file-chip"><IconFile /> {f}</span>
-                ))}
+              <div>
+                <p className="workflow-section-label">Archivos cambiados</p>
+                <div className="files-row">
+                  {modifiedFiles.map(f => (
+                    <span key={f} className="file-chip"><IconFile /> {f}</span>
+                  ))}
+                </div>
               </div>
             )}
+
+            <div className="delivery-actions">
+              <button type="button" className="secondary sm" onClick={handleTogglePatch} disabled={!run?.id || modifiedFiles.length === 0 || loadingPatch}>
+                {loadingPatch ? 'Cargando...' : (patchOpen ? 'Ocultar cambios' : 'Ver cambios')}
+              </button>
+              <button
+                type="button"
+                className="secondary sm"
+                onClick={() => (modifiedFiles.length > 0 ? onDownloadPatch?.(run.id) : onDownloadEvidence?.(run.id))}
+                disabled={!run.id}
+              >
+                <IconDownload /> Descargar
+              </button>
+            </div>
+
+            {patchError && <p className="error" role="alert">{patchError}</p>}
+            {patchOpen && <pre className="logs workflow-diff">{patchText}</pre>}
 
             {(run.memory?.verificationOutput || [...events].reverse().find(e => e.type === 'verification.completed' && e.output)?.output) && (
               <details className="fold-block">
@@ -316,7 +381,7 @@ export default function ChatWorkspace({
             )}
 
             <details className="fold-block">
-              <summary>Ficha de evidencia</summary>
+              <summary>Ver detalles</summary>
               <dl className="evidence-dl">
                 <div><dt>Orquestación</dt><dd><strong>ODD activo</strong></dd></div>
                 <div><dt>Objetivo</dt><dd>{evidencePayload.objetivo}</dd></div>
@@ -361,9 +426,6 @@ export default function ChatWorkspace({
                 >
                   <IconDownload /> Parche (.diff)
                 </button>
-                <button type="button" className="secondary sm" disabled title="Exportación completa próximamente">
-                  <IconDownload /> Workspace · Exportación completa próximamente
-                </button>
               </div>
               <p className="muted">Los archivos nunca se descargan automáticamente.</p>
             </details>
@@ -388,31 +450,29 @@ export default function ChatWorkspace({
 
       {error && <p className="error" role="alert">{error}</p>}
 
-      <div className="project-chip-bar">
-        <button
-          type="button"
-          className="project-chip-btn"
-          onClick={onToggleProjectPicker}
-          disabled={!connected || isRunning}
-          title={isRunning ? 'Proyecto bloqueado durante ejecución activa' : 'Cambiar proyecto de trabajo'}
-        >
-          {projectConfig.savedConfig
-            ? `Proyecto: ${projectConfig.savedConfig.sourceType === 'local-project'
-              ? `${projectConfig.savedConfig.projectName || projectConfig.savedConfig.projectPath} · ${projectConfig.savedConfig.acceptanceScript}`
-              : 'Plantilla de demostración · test'}`
-            : 'Elegir proyecto'}
-        </button>
+      <div className="chat-project-select">
+        <ProjectSelect
+          projects={projects}
+          value={selectedProjectId}
+          onChange={onProjectChange}
+          disabled={!connected || isRunning || sending}
+        />
         {projectConfig.savedConfig?.dependencyInstallMode === 'approved-scripts' && (
           <span className="badge warn">Instalación npm: scripts aprobados</span>
         )}
       </div>
 
+      {queue.length > 0 && (
+        <QueuedMessages items={queue} onEdit={onEditQueued} onCancel={onCancelQueued} onEditingChange={onQueueEditingChange} />
+      )}
+
       <ChatComposer
         value={composerText}
         onChange={setComposerText}
         onSend={onSendMessage}
-        disabled={!connected || isRunning || !projectConfig.ready}
+        disabled={!connected || !projectConfig.ready}
         sending={sending}
+        queueing={isRunning || isPending}
       />
     </section>
   );

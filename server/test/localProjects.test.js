@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   copyLocalProject,
   inspectLocalProject,
   listLocalProjects,
+  readProjectContext,
+  updateProjectContext,
   validateLocalProjectSource,
 } from '../src/projects/localProjects.js';
 import { createRun, startRun } from '../src/orchestrator/orchestrator.js';
@@ -44,6 +46,29 @@ async function createProject(root, name = 'sample-project') {
 afterEach(async () => {
   for (const path of tempDirs) await rm(path, { recursive: true, force: true });
   tempDirs = [];
+});
+
+describe('contexto persistente de proyecto', () => {
+  it('guarda estructura, scripts y cambios sin exceder 4 KB', async () => {
+    const root = await makeTempDir('omnipilot-context-project-');
+    const contextRoot = await makeTempDir('omnipilot-context-store-');
+    const project = await createProject(root, 'context-project');
+
+    const summary = await updateProjectContext({
+      projectName: 'context-project',
+      projectDir: project,
+      goal: 'Corregir value',
+      files: ['value.js'],
+      contextRoot,
+    });
+
+    expect(summary).toContain('Carpetas: ninguna');
+    expect(summary).toContain('Scripts: lint, test');
+    expect(summary).toContain('`value.js`');
+    expect(await readProjectContext({ projectName: 'context-project', contextRoot })).toBe(summary);
+    expect((await stat(join(contextRoot, 'context-project.md'))).mode & 0o777).toBe(0o600);
+    expect(Buffer.byteLength(summary, 'utf8')).toBeLessThanOrEqual(4096);
+  });
 });
 
 describe('proyectos locales permitidos', () => {

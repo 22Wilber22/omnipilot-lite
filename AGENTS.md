@@ -22,6 +22,7 @@ Este archivo lo leen todos los agentes (Claude, Codex y Antigravity). Es la úni
 ## Verificación
 - Pruebas: `npm test` (servidor y web).
 - Build: `npm run build`.
+- Cada cambio se prueba con `npm test` y `npm run build`, y si toca la interfaz, también en el navegador (flujo real, con el servidor reiniciado con el código nuevo). Sin esas pruebas no se reporta como terminado.
 - Antes de reportar terminado: `git diff --check` sin errores.
 
 ## Datos sensibles

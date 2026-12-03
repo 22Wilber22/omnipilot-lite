@@ -127,6 +127,16 @@ export default function AdvancedSection({
                 {TOKEN_LEVELS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
               </select>
             </div>
+            <div className="kv-row">
+              <label htmlFor="adv-modo-ahorro">Modo ahorro: usa el agente más barato para cambios pequeños y envía menos contexto</label>
+              <input
+                id="adv-modo-ahorro"
+                type="checkbox"
+                checked={chatSettings?.modoAhorro ?? false}
+                onChange={e => onUpdateChatSettings({ modoAhorro: e.target.checked })}
+                disabled={disabled}
+              />
+            </div>
             {[
               { id: 'plan', label: 'Planificación' },
               { id: 'implement', label: 'Implementación' },

@@ -389,6 +389,7 @@ export function createApp({
           if (!executionPlan) return res.status(400).json({ error: 'Plan inválido' });
         }
         const run = createRun(goalText, mode, source, req.body?.budgets, req.body?.activeSkills, { executionPlan });
+        run.sourceMessageId = sourceMsg?.id ?? null;
         runToConversation.set(run.id, conv.id);
         await conversations.attachRun(conv.id, run.id, 'plan_pending');
         const { conversation, message: reply } = await conversations.appendMessage(conv.id, {
@@ -665,6 +666,7 @@ export function createApp({
     }
 
     const run = createRun(goalText, mode, source, req.body?.budgets, req.body?.activeSkills, { executionPlan });
+    run.sourceMessageId = sourceMsg?.id ?? null;
     runToConversation.set(run.id, conv.id);
     await conversations.attachRun(conv.id, run.id, 'plan_pending');
     const { conversation, message: reply } = await conversations.appendMessage(conv.id, {

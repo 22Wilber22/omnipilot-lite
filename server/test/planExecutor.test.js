@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRun, startRun, cancelRun } from '../src/orchestrator/orchestrator.js';
-import { topologicalSortSteps } from '../src/orchestrator/planExecutor.js';
+import { executePlan, isTrivialChange, selectWriter, topologicalSortSteps } from '../src/orchestrator/planExecutor.js';
 import { runProcess } from '../src/connectors/processRunner.js';
 import { buildCodexArgs } from '../src/connectors/codexConnector.js';
 import { createApp } from '../src/api/app.js';
@@ -70,6 +70,62 @@ describe('topologicalSortSteps', () => {
       { id: 's1', depends_on: [] },
       { id: 's1', depends_on: [] },
     ])).toThrow(/duplicado/i);
+  });
+});
+
+describe('isTrivialChange', () => {
+  it('acepta un único archivo existente con hasta 20 líneas cambiadas', () => {
+    expect(isTrivialChange('diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n-old\n+new\n')).toBe(true);
+  });
+
+  it('rechaza archivos nuevos, varios archivos y más de 20 líneas', () => {
+    expect(isTrivialChange('diff --git a/a.js b/a.js\nnew file mode 100644\n--- /dev/null\n+++ b/a.js\n+x\n')).toBe(false);
+    expect(isTrivialChange('diff --git a/a.js b/a.js\ndiff --git a/b.js b/b.js\n')).toBe(false);
+    expect(isTrivialChange(`diff --git a/a.js b/a.js\n${Array.from({ length: 21 }, () => '+x').join('\n')}`)).toBe(false);
+  });
+});
+
+describe('modo ahorro', () => {
+  it('elige Antigravity para un escritor trivial cuando está habilitado', () => {
+    const step = { role: 'implement', agent: 'codex', task: 'Cambiar value', inputs: ['value.js'] };
+    expect(selectWriter(step, 'Cambiar value', { modoAhorro: true, providers: { antigravity: { enabled: true } } })).toBe('antigravity');
+    expect(selectWriter(step, 'Cambiar value', { modoAhorro: false, providers: { antigravity: { enabled: true } } })).toBe('codex');
+  });
+});
+
+describe('executePlan revisión trivial', () => {
+  it('omite el revisor y sigue a verificación', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'omni-trivial-review-'));
+    const workspace = join(root, 'project');
+    const dir = join(root, 'run');
+    const artifacts = [];
+    try {
+      await mkdir(workspace, { recursive: true });
+      await writeFile(join(workspace, 'package.json'), '{"type":"module"}\n');
+      await writeFile(join(workspace, 'value.js'), 'export const value = 1;\n');
+      const run = { controller: new AbortController(), usage: {}, memory: { skills: [] }, goal: 'Cambiar value', source: { type: 'template' } };
+      const codex = { async run(_prompt, context) {
+        await writeFile(join(context.workspace, 'value.js'), 'export const value = 2;\n');
+        return { ok: true, output: 'actualizado' };
+      } };
+      const antigravity = { async run() { throw new Error('no debe llamar al revisor'); } };
+      const runner = async options => options.command === 'git' ? runProcess(options) : { code: 0, stdout: 'ok', stderr: '' };
+      await executePlan({
+        run, dir, workspace,
+        plan: { acceptance: 'test', steps: [
+          { id: 'write', role: 'implement', agent: 'codex', task: 'Cambiar value', depends_on: [], inputs: ['value.js'] },
+          { id: 'review', role: 'review', agent: 'antigravity', task: 'Revisar', depends_on: ['write'] },
+          { id: 'verify', role: 'verify', agent: 'local-verifier', task: 'Verificar', depends_on: ['review'] },
+        ] },
+        codex, antigravity, runner, logEvent: async () => {}, recordStep: async () => {},
+        assertNotCancelled: () => {}, assertWorkspaceSafe: async () => {},
+      });
+      artifacts.push(JSON.parse(await readFile(join(dir, 'steps', 'review.json'), 'utf8')));
+      expect(run.status).toBe('completed');
+      expect(artifacts[0]).toMatchObject({ status: 'omitted', summary: 'omitido por cambio trivial', verdict: 'omitido por cambio trivial' });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
 

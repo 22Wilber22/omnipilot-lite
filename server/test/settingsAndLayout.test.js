@@ -35,6 +35,13 @@ describe('HOTFIX UX — Configuración conversacional persistente y fallback', (
     expect(loaded.chatStyle).toBe('detailed');
   });
 
+  it('modoAhorro es false por defecto y se expone al actualizar settings', async () => {
+    const file = join(await makeTempDir('omnipilot-savings-'), 'settings.json');
+    const store = createSettingsStore(file);
+    expect((await store.get()).modoAhorro).toBe(false);
+    expect((await store.update({ modoAhorro: true })).modoAhorro).toBe(true);
+  });
+
   it('GET/PUT /api/settings expone modelos detectados y hace fallback seguro cuando no hay proveedor disponible', async () => {
     const workspacesDir = await makeTempDir('omnipilot-s7-ws-');
     const conversationsDir = await makeTempDir('omnipilot-s7-conv-');
@@ -65,9 +72,10 @@ describe('HOTFIX UX — Configuración conversacional persistente y fallback', (
     const putRes = await (await fetch(`${baseUrl}/api/settings`, {
       method: 'PUT',
       headers: { 'X-Omni-Token': token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chatProvider: 'antigravity', chatModel: 'gemini-3-flash', chatStyle: 'fast' }),
+      body: JSON.stringify({ chatProvider: 'antigravity', chatModel: 'gemini-3-flash', chatStyle: 'fast', modoAhorro: true }),
     })).json();
     expect(putRes.settings.chatModel).toBe('gemini-3-flash');
+    expect(putRes.settings.modoAhorro).toBe(true);
 
     const conv = await (await fetch(`${baseUrl}/api/conversations`, {
       method: 'POST',

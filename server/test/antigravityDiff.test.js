@@ -90,6 +90,48 @@ describe('bloques de reemplazo exacto de Antigravity', () => {
     expect(await readFile(join(root, run.id, 'project', 'agy.txt'), 'utf8')).toBe('aplicado\n');
   });
 
+  it('incluye una ruta mencionada en task en el contexto de Antigravity', async () => {
+    const root = await mkdtemp(join(process.cwd(), 'server/test/agy-files-'));
+    roots.push(root);
+    const antigravity = {
+      async run(prompt) {
+        expect(prompt).toContain('### FILE: task-only.js');
+        return { ok: true, output: validFiles };
+      },
+    };
+    const plan = {
+      goal: 'Aplicar el cambio solicitado',
+      steps: [{ id: 's1', role: 'implement', agent: 'antigravity', task: 'Editar task-only.js', depends_on: [] }],
+      acceptance: null,
+    };
+    const run = createRun('Aplicar el cambio solicitado', 'codex', { type: 'template' }, {}, [], { executionPlan: plan });
+
+    await startRun(run, root, { antigravity, runner: runProcess });
+
+    expect(run.status).toBe('completed');
+  });
+
+  it('incluye una ruta mencionada en inputs en el contexto de Antigravity', async () => {
+    const root = await mkdtemp(join(process.cwd(), 'server/test/agy-files-'));
+    roots.push(root);
+    const antigravity = {
+      async run(prompt) {
+        expect(prompt).toContain('### FILE: input-only.js');
+        return { ok: true, output: validFiles };
+      },
+    };
+    const plan = {
+      goal: 'Aplicar el cambio solicitado',
+      steps: [{ id: 's1', role: 'implement', agent: 'antigravity', task: 'Editar el archivo', inputs: ['input-only.js'], depends_on: [] }],
+      acceptance: null,
+    };
+    const run = createRun('Aplicar el cambio solicitado', 'codex', { type: 'template' }, {}, [], { executionPlan: plan });
+
+    await startRun(run, root, { antigravity, runner: runProcess });
+
+    expect(run.status).toBe('completed');
+  });
+
   it('usa el prompt normal de Codex tras fallar Antigravity', async () => {
     const root = await mkdtemp(join(process.cwd(), 'server/test/agy-files-'));
     roots.push(root);

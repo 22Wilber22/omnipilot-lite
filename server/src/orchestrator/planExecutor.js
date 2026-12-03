@@ -82,7 +82,7 @@ const WRITE_ROLES = new Set(['implement', 'fix']);
 // Modelo de Antigravity para programar mientras Neon sea la opción por defecto.
 const ANTIGRAVITY_CODING_MODEL = 'gemini-4-neon-medium';
 
-export function buildStepPrompt(step, dependencyOutputs = {}, { skillRules = [], goal = '' } = {}) {
+export function buildStepPrompt(step, dependencyOutputs = {}, { skillRules = [], goal = '', projectContext = '', modoAhorro = false } = {}) {
   const depEntries = (step.depends_on || []).map(depId => ({
     stepId: depId,
     summary: sanitizeText(dependencyOutputs[depId] || '', 1200),
@@ -98,6 +98,8 @@ export function buildStepPrompt(step, dependencyOutputs = {}, { skillRules = [],
     sharedInstructionsBlock(),
     skillBlock,
     goal ? `Meta del run: ${sanitizeText(goal, 600)}` : '',
+    projectContext ? `Contexto persistente del proyecto:\n${sanitizeText(projectContext, 4096)}` : '',
+    modoAhorro ? 'Modo ahorro: responde de forma corta y no releas archivos ya incluidos en el contexto.' : '',
     `Rol asignado: ${step.role} (agente: ${step.agent}).`,
     WRITE_ROLES.has(step.role)
       ? 'Tu directorio de trabajo ya es la copia del proyecto. Edita los archivos dentro de ese directorio. No crees copias ni escribas en otras rutas (por ejemplo /tmp).'
@@ -112,6 +114,34 @@ export function buildStepPrompt(step, dependencyOutputs = {}, { skillRules = [],
   ].filter(Boolean).join('\n');
 }
 
+export function isTrivialChange(patch = '') {
+  const lines = String(patch).split('\n');
+  const files = lines.filter(line => line.startsWith('diff --git '));
+  const changedLines = lines.filter(line => (line.startsWith('+') && !line.startsWith('+++')) || (line.startsWith('-') && !line.startsWith('---')));
+  return files.length === 1
+    && changedLines.length <= 20
+    && !lines.some(line => line === 'new file mode 100644' || line === '--- /dev/null');
+}
+
+export function isTrivialTask(goal = '', step = {}) {
+  const inputs = Array.isArray(step.inputs) ? step.inputs.filter(Boolean) : [];
+  const text = [goal, step.task, ...inputs].filter(Boolean).join(' ');
+  return inputs.length === 1
+    && text.length <= 500
+    && !/(crear|nuevo|migrar|refactor|arquitectura|varios|multiple|todos)/i.test(text);
+}
+
+export function selectWriter(step, goal, settingsSnapshot, agentRegistry) {
+  const preferredWriter = step.agent === 'claude' ? 'claude' : (step.agent === 'antigravity' ? 'antigravity' : (step.agent === 'codex-2' ? 'codex-2' : 'codex'));
+  const capability = step.role === 'fix' ? 'fix' : 'code-write';
+  return settingsSnapshot?.modoAhorro
+    && settingsSnapshot.providers.antigravity.enabled
+    && isTrivialTask(goal, step)
+    && canAgentRun('antigravity', capability, 'accept-edits', agentRegistry)
+    ? 'antigravity'
+    : preferredWriter;
+}
+
 function isSafeAntigravityPath(path) {
   if (!path || path.includes('\\') || path.startsWith('/') || /^[a-z]:\//i.test(path)) return false;
   const parts = path.split('/');
@@ -120,7 +150,7 @@ function isSafeAntigravityPath(path) {
 
 function mentionedAntigravityPaths(goal, step) {
   const paths = new Set();
-  const text = [goal, step.title, step.task, ...(step.inputs || []), step.expected_output].filter(Boolean).join('\n');
+  const text = [goal, step.task, ...(step.inputs || [])].filter(Boolean).join('\n');
   const pathPattern = /(?:[a-zA-Z0-9_@-]+\/)*[a-zA-Z0-9_@-]+\.[a-zA-Z0-9_-]+/g;
   for (const path of text.match(pathPattern) || []) {
     if (isSafeAntigravityPath(path)) paths.add(path);
@@ -242,6 +272,7 @@ export async function executePlan({
   agentRegistry,
   settingsSnapshot = null,
   stepTimeoutMs = 120000,
+  projectContext = '',
 }) {
   const ordered = topologicalSortSteps(plan.steps);
   const stepsDir = join(dir, 'steps');
@@ -284,6 +315,7 @@ export async function executePlan({
       summary: '',
       files: [],
       diffPath: null,
+      verdict: null,
       error: null,
     };
 
@@ -295,6 +327,27 @@ export async function executePlan({
     });
 
     try {
+
+      if (step.role === 'review') {
+        const reviewDiff = await captureGitPatch(workspace, { runner, signal: run.controller.signal });
+        if (isTrivialChange(reviewDiff)) {
+          artifact.status = 'omitted';
+          artifact.summary = 'omitido por cambio trivial';
+          artifact.verdict = 'omitido por cambio trivial';
+          artifact.endedAt = new Date().toISOString();
+          dependencyOutputs[step.id] = artifact.summary;
+          await writeStepArtifact(stepsDir, step.id, artifact);
+          await recordStep(step.agent, 'omitted', artifact.summary, Date.now() - t0, []);
+          await logEvent('step.completed', `Paso ${step.id} omitido por cambio trivial`, {
+            step: step.id,
+            role: step.role,
+            agent: step.agent,
+            ok: true,
+            omitted: true,
+          });
+          continue;
+        }
+      }
 
       if (step.role === 'plan' || step.role === 'review') {
         const preferredReader = step.agent === 'claude' ? 'claude' : (step.agent === 'codex' ? 'codex' : 'antigravity');
@@ -323,7 +376,7 @@ export async function executePlan({
         }
 
         const before = await getGitStatus(workspace, { runner, signal: run.controller.signal });
-        const prompt = buildStepPrompt(step, dependencyOutputs, { skillRules: buildSkillRulesForRole(run.memory?.skills, step.role, { goal: run.goal }), goal: run.goal });
+        const prompt = buildStepPrompt(step, dependencyOutputs, { skillRules: buildSkillRulesForRole(run.memory?.skills, step.role, { goal: run.goal }), goal: run.goal, projectContext, modoAhorro: settingsSnapshot?.modoAhorro });
         const reviewDiff = step.role === 'review'
           ? await captureGitPatch(workspace, { runner, signal: run.controller.signal })
           : null;
@@ -374,7 +427,7 @@ export async function executePlan({
         artifact.summary = sanitizeText(res.untrustedResponse || res.output || 'ok', 1200);
         artifact.files = after.files.filter(file => !before.files.includes(file));
       } else if (step.role === 'implement' || step.role === 'fix') {
-        const writer = step.agent === 'claude' ? 'claude' : (step.agent === 'antigravity' ? 'antigravity' : (step.agent === 'codex-2' ? 'codex-2' : 'codex'));
+        const writer = selectWriter(step, run.goal, settingsSnapshot, agentRegistry);
         const writePermission = writer === 'antigravity' ? 'accept-edits' : 'workspace-write';
         const settingsKey = writer === 'codex-2' ? 'codex' : writer;
         if (settingsSnapshot?.providers?.[settingsKey]?.enabled === false) {
@@ -402,7 +455,7 @@ export async function executePlan({
         }
 
         const before = await getGitStatus(workspace, { runner, signal: run.controller.signal });
-        const prompt = buildStepPrompt(step, dependencyOutputs, { skillRules: buildSkillRulesForRole(run.memory?.skills, step.role, { goal: run.goal }), goal: run.goal });
+        const prompt = buildStepPrompt(step, dependencyOutputs, { skillRules: buildSkillRulesForRole(run.memory?.skills, step.role, { goal: run.goal }), goal: run.goal, projectContext, modoAhorro: settingsSnapshot?.modoAhorro });
         const workspaceFiles = writer === 'antigravity' ? await antigravityWorkspaceFiles(`${run.goal}\n${plan.goal || ''}`, step, workspace) : [];
         const callWriter = agent => {
           const connector = agent === 'claude' ? claude : (agent === 'antigravity' ? antigravity : (agent === 'codex-2' ? codex2 : codex));

@@ -1,7 +1,9 @@
-import { cp, lstat, readFile, readdir, realpath } from 'node:fs/promises';
+import { cp, lstat, mkdir, readFile, readdir, realpath, rename, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve, win32 } from 'node:path';
+import { redact } from '../security/runArtifacts.js';
+import { containsSecretPattern } from '../selfimprove/gate.js';
 
 export const ALLOWED_ACCEPTANCE_SCRIPTS = Object.freeze([
   'test',
@@ -35,6 +37,69 @@ const EXCLUDED_FILES = new Set([
   'secrets.json',
 ]);
 const SECRET_EXTENSIONS = new Set(['.key', '.p12', '.pem', '.pfx']);
+const MAX_PROJECT_CONTEXT_BYTES = 4 * 1024;
+
+function contextFileName(projectName) {
+  const name = basename(String(projectName || '').trim());
+  if (!/^[a-zA-Z0-9._-]{1,120}$/.test(name)) throw new Error('Nombre de proyecto inválido para contexto');
+  return `${name}.md`;
+}
+
+function projectContextRoot(contextRoot) {
+  return contextRoot || join(homedir(), '.omnipilot', 'context');
+}
+
+function recentChanges(text) {
+  return String(text || '').split('\n').filter(line => line.startsWith('- '));
+}
+
+function fitProjectContext(header, changes) {
+  let result = `${header}\nCambios recientes:\n${changes.join('\n')}\n`;
+  while (changes.length > 1 && Buffer.byteLength(result, 'utf8') > MAX_PROJECT_CONTEXT_BYTES) {
+    changes.shift();
+    result = `${header}\nCambios recientes:\n${changes.join('\n')}\n`;
+  }
+  return Buffer.byteLength(result, 'utf8') <= MAX_PROJECT_CONTEXT_BYTES
+    ? result
+    : `${header}\nCambios recientes:\n`;
+}
+
+export async function readProjectContext({ projectName, contextRoot } = {}) {
+  const target = join(projectContextRoot(contextRoot), contextFileName(projectName));
+  try {
+    return await readFile(target, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return '';
+    throw error;
+  }
+}
+
+export async function updateProjectContext({ projectName, projectDir, goal, files = [], contextRoot } = {}) {
+  const folders = (await readdir(projectDir, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && !entry.name.startsWith('.') && !isExcludedProjectPath(entry.name))
+    .map(entry => entry.name)
+    .sort((a, b) => a.localeCompare(b, 'es'));
+  const packageInfo = await readPackage(projectDir);
+  const header = [
+    `# Contexto: ${contextFileName(projectName).slice(0, -3)}`,
+    `Carpetas: ${folders.length ? folders.map(folder => `\`${folder}\``).join(', ') : 'ninguna'}`,
+    `Scripts: ${Object.keys(packageInfo.scripts).sort().join(', ') || 'ninguno'}`,
+  ].join('\n');
+  const previous = await readProjectContext({ projectName, contextRoot });
+  const changedFiles = [...new Set(files)].filter(file => typeof file === 'string' && !isExcludedProjectPath(file));
+  const objective = redact(String(goal || '').replace(/\s+/g, ' ').trim()).slice(0, 300);
+  const change = `- ${new Date().toISOString().slice(0, 10)} | ${changedFiles.map(file => `\`${file}\``).join(', ') || 'sin archivos'} | ${objective}`;
+  const summary = fitProjectContext(header, [...recentChanges(previous), change]);
+  if (summary.split('\n').some(containsSecretPattern)) throw new Error('El contexto de proyecto contiene un posible secreto');
+
+  const root = projectContextRoot(contextRoot);
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  const target = join(root, contextFileName(projectName));
+  const temp = `${target}.tmp`;
+  await writeFile(temp, summary, { mode: 0o600 });
+  await rename(temp, target);
+  return summary;
+}
 
 function isOutside(root, target) {
   const rel = relative(root, target);

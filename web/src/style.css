@@ -218,6 +218,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--
   width: min(300px, 90vw); border-left: 0; border-right: 1px solid #2b2f3d;
 }
 .project-chip-bar { display: flex; align-items: center; gap: 8px; }
+.chat-project-select { display: flex; align-items: end; gap: 8px; }
+.chat-project-select .workflow-project { flex: 0 1 300px; }
 .project-chip-btn {
   background: var(--surface); border: 1px solid #2b2e3a; color: var(--text-muted);
   font-size: 12px; font-weight: 500; padding: 5px 10px; border-radius: 999px;
@@ -473,6 +475,7 @@ html, body, #root { overflow-x: hidden; }
 @media (max-width: 640px) {
   .topbar { padding: 10px 16px; gap: 8px; flex-wrap: wrap; }
   .topbar-right { flex-wrap: wrap; gap: 6px; }
+  .chat-project-select, .chat-project-select .workflow-project { width: 100%; }
   .workflow-main { padding: 16px 16px 32px; }
   .workflow-card { padding: 16px; }
   .workflow-start-footer, .workflow-actions { flex-direction: column; align-items: stretch; }
@@ -480,3 +483,10 @@ html, body, #root { overflow-x: hidden; }
   .kv-row { flex-direction: column; align-items: stretch; }
   .kv-row select, .kv-row input { width: 100%; }
 }
+
+.queued-messages { margin: 0 0 10px; }
+.queued-messages ol { list-style: none; padding: 0; margin: 6px 0 0; }
+.queued-messages li { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid rgba(128, 128, 128, 0.25); }
+.queued-text { flex: 1; overflow-wrap: anywhere; }
+.queued-edit { flex: 1; display: grid; gap: 6px; }
+.queued-edit textarea { width: 100%; resize: vertical; }

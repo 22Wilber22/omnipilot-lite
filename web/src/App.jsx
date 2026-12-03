@@ -3,16 +3,11 @@ import { apiRequest, fetchRunArtifact, streamRunEvents } from './apiClient.js';
 import { IconLogo, IconSettings } from './components/Icons.jsx';
 import ChatsDrawer from './components/ChatsDrawer.jsx';
 import SettingsDrawer from './components/SettingsDrawer.jsx';
-import StartStep from './components/StartStep.jsx';
-import PlanStep from './components/PlanStep.jsx';
-import ResultStep from './components/ResultStep.jsx';
+import ChatWorkspace from './components/ChatWorkspace.jsx';
 import AdvancedSection from './components/AdvancedSection.jsx';
 import {
   buildProjectOptions,
-  buildStepProgressMap,
-  getProjectDisplayName,
   pickDefaultAcceptanceScript,
-  resolveWorkflowStep,
 } from './utils/workflowCopy.js';
 
 const TERMINAL_EVENTS = new Set(['run.completed', 'run.failed', 'run.cancelled']);
@@ -23,6 +18,7 @@ const INITIAL_SKILLS = [
   { id: 'orchestrator-driven-development', name: 'ODD · Orchestrator-Driven Development', description: 'Planifica, delega, supervisa, verifica y deja evidencia.', status: 'active' },
   { id: 'clean-code', name: 'Código limpio', description: 'Cambios pequeños, nombres claros y sin complejidad extra.', status: 'active' },
   { id: 'focused-changes', name: 'Cambios enfocados', description: 'Limita las ediciones a los archivos necesarios de la tarea.', status: 'active' },
+  { id: 'ahorro-tokens', name: 'Ahorro de tokens', description: 'Respuestas y contexto mínimos para cambios pequeños.', status: 'suggested' },
   { id: 'controlled-fix', name: 'Corrección controlada', description: 'Un único intento de corrección guiado por el error real.', status: 'installed' },
   { id: 'security-review', name: 'Revisión de seguridad', description: 'Verifica rutas, entradas y ausencia de comandos inseguros.', status: 'suggested' },
   { id: 'reusable-components', name: 'Componentes reutilizables', description: 'Favorece piezas pequeñas con una sola responsabilidad.', status: 'suggested' },
@@ -35,6 +31,16 @@ export default function App() {
   const [token, setToken] = useState('');
   const [mode, setMode] = useState('codex');
   const [composerText, setComposerText] = useState('');
+  const [queue, setQueue] = useState([]);
+  const [queueEditing, setQueueEditing] = useState(false);
+
+  function editQueued(id, text) {
+    setQueue(current => current.map(item => (item.id === id ? { ...item, text } : item)));
+  }
+
+  function cancelQueued(id) {
+    setQueue(current => current.filter(item => item.id !== id));
+  }
   const [skills, setSkills] = useState(INITIAL_SKILLS);
   const [usageLevels, setUsageLevels] = useState({ codex: 'Medio', antigravity: 'Bajo' });
   const [budgets, setBudgets] = useState({ codex: 40000, antigravity: 20000 });
@@ -43,6 +49,8 @@ export default function App() {
   const [projectPath, setProjectPath] = useState('');
   const [inspectedProject, setInspectedProject] = useState(null);
   const [localProjects, setLocalProjects] = useState([]);
+  // Cambia al empezar una tarea nueva: remonta Avanzado y lo deja plegado.
+  const [advancedResetKey, setAdvancedResetKey] = useState(0);
   const [acceptanceScript, setAcceptanceScript] = useState('build');
   const [dependencyInstallMode, setDependencyInstallMode] = useState('safe');
   const [inspectingProject, setInspectingProject] = useState(false);
@@ -53,11 +61,12 @@ export default function App() {
   const [messages, setMessages] = useState([]);
   const [pendingAction, setPendingAction] = useState(null);
   const [run, setRun] = useState(null);
+  const runActive = Boolean(run && (run.status === 'running' || run.status === 'pending'));
   const [events, setEvents] = useState([]);
   const [sending, setSending] = useState(false);
   const [targetScope, setTargetScope] = useState('');
   const [savedProjectConfig, setSavedProjectConfig] = useState(null);
-  const [chatSettings, setChatSettings] = useState({ chatProvider: 'auto', chatModel: null, chatStyle: 'fast', tokenLevel: 'low', roles: { plan: 'auto', review: 'auto', implement: 'auto', fix: 'auto' }, usageLevels: { codex: 'medio', antigravity: 'bajo', claude: 'bajo' } });
+  const [chatSettings, setChatSettings] = useState({ chatProvider: 'auto', chatModel: null, chatStyle: 'fast', tokenLevel: 'low', modoAhorro: false, roles: { plan: 'auto', review: 'auto', implement: 'auto', fix: 'auto' }, usageLevels: { codex: 'medio', antigravity: 'bajo', claude: 'bajo' } });
   const roles = chatSettings.roles ?? { plan: 'auto', review: 'auto', implement: 'auto', fix: 'auto' };
   const [availableModels, setAvailableModels] = useState({ antigravity: [] });
   const [busy, setBusy] = useState(false);
@@ -76,6 +85,16 @@ export default function App() {
   useEffect(() => {
     if (sourceType === 'local-project' && mode !== 'codex') setMode('codex');
   }, [sourceType, mode]);
+
+  // Mensajes escritos mientras corre una ejecución: se envían en orden cuando termina.
+  // Si la ejecución se cancela, la cola espera a que el usuario decida.
+  useEffect(() => {
+    if (runActive || sending || busy || queueEditing || queue.length === 0 || !diagnostics) return;
+    if (run?.status === 'cancelled') return;
+    const [next, ...rest] = queue;
+    setQueue(rest);
+    handleSendMessage(next.text);
+  }, [runActive, sending, busy, queue, queueEditing, run?.status, diagnostics]);
 
   async function refreshConversationList(currentToken = token) {
     const data = await apiRequest(currentToken, '/api/conversations');
@@ -119,6 +138,7 @@ export default function App() {
     streamAbortRef.current?.abort();
     const conv = await apiRequest(currentToken, `/api/conversations/${id}`);
     setActiveConvId(conv.id);
+    setQueue([]);
     setDetachedRun(false);
     setMessages(conv.messages ?? []);
     if (conv.projectConfig) applyProjectConfig(conv.projectConfig);
@@ -157,7 +177,8 @@ export default function App() {
         await openConversation(list[0].id, candidate);
       }
     } catch (e) {
-      window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+      // Solo se olvida el token si el servidor lo rechaza; un fallo de red o de arranque no lo borra.
+      if (e.status === 401 || e.status === 403) window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
       setDiagnostics(null);
       if (!silent) {
         setError(
@@ -272,6 +293,7 @@ export default function App() {
   async function handleNewTask() {
     if (!diagnostics) return;
     try {
+      setAdvancedResetKey(k => k + 1);
       setBusy(true);
       setError('');
       streamAbortRef.current?.abort();
@@ -298,6 +320,11 @@ export default function App() {
   }
 
   async function handleSendMessage(text) {
+    if (runActive) {
+      setQueue(current => [...current, { id: `q-${Date.now()}-${current.length}`, text }]);
+      setComposerText('');
+      return true;
+    }
     try {
       setSending(true);
       setError('');
@@ -555,17 +582,10 @@ export default function App() {
 
   const lastStarted = [...events].reverse().find(e => e.type === 'step.started');
   const activeAgent = run?.status === 'running' ? (lastStarted?.agent ?? '') : '';
-  const latestPlanMessage = [...messages].reverse().find(m => m.plan) ?? null;
-  const activeStep = resolveWorkflowStep({ run, latestPlanMessage });
-  const stepStatuses = buildStepProgressMap(events);
   const projectOptions = buildProjectOptions({ conversations, savedProjectConfig, inspectedProject, localProjects });
   const selectedProjectId = sourceType === 'local-project' && (inspectedProject?.projectPath || projectPath)
     ? `local:${inspectedProject?.projectPath || projectPath}`
     : 'template';
-  const sourceName = run?.source?.type === 'local-project'
-    ? getProjectDisplayName({ sourceType: 'local-project', projectPath: run.source.projectPath, projectName: inspectedProject?.name })
-    : 'Plantilla de demostración';
-
   useEffect(() => {
     if (!token) return;
     apiRequest(token, '/api/projects')
@@ -611,56 +631,49 @@ export default function App() {
       </header>
 
       <main className="workflow-main">
-        {error && <p className="error workflow-error" role="alert">{error}</p>}
-
-        {activeStep === 'start' && (
-          <StartStep
-            connected={Boolean(diagnostics)}
-            promptText={composerText}
-            onPromptChange={setComposerText}
-            projects={projectOptions}
-            selectedProjectId={selectedProjectId}
-            onProjectChange={handleSelectProjectOption}
-            onStart={handleSendMessage}
-            sending={sending}
-            busy={busy}
-            messages={messages}
-            pendingAction={pendingAction}
-            onResolvePendingAction={handleResolvePendingAction}
-            onRetryMessage={handleRetryMessage}
-            onOpenSettings={() => setSettingsOpen(true)}
-            inspectingProject={inspectingProject}
-          />
-        )}
-
-        {activeStep === 'plan' && (
-          <PlanStep
-            planMessage={latestPlanMessage}
-            run={run}
-            stepStatuses={stepStatuses}
-            acceptanceScript={acceptanceScript}
-            busy={busy}
-            onApproveAndRun={handleApproveAndRun}
-            onCancel={cancelActiveRun}
-            onNewTask={handleNewTask}
-          />
-        )}
-
-        {activeStep === 'result' && (
-          <ResultStep
-            run={run}
-            events={events}
-            skills={skills}
-            chatSettings={chatSettings}
-            sourceName={sourceName}
-            onNewTask={handleNewTask}
-            onLoadPatch={handleLoadPatch}
-            onDownloadPatch={runId => downloadRunArtifact(`/api/runs/${encodeURIComponent(runId)}/patch`, 'text/x-diff', `omnipilot-changes-${runId}.diff`)}
-            onDownloadEvidence={runId => downloadRunArtifact(`/api/runs/${encodeURIComponent(runId)}/evidence`, 'application/json', `omnipilot-evidence-${runId}.json`)}
-          />
-        )}
+        <ChatWorkspace
+          connected={Boolean(diagnostics)}
+          diagnostics={diagnostics}
+          mode={mode}
+          chatSettings={chatSettings}
+          composerText={composerText}
+          setComposerText={setComposerText}
+          messages={messages}
+          pendingAction={pendingAction}
+          run={run}
+          events={events}
+          skills={skills}
+          onSendMessage={handleSendMessage}
+          queue={queue}
+          onEditQueued={editQueued}
+          onCancelQueued={cancelQueued}
+          onQueueEditingChange={setQueueEditing}
+          onConvertToTask={handleApproveAndRun}
+          onResolvePendingAction={handleResolvePendingAction}
+          onRetryMessage={handleRetryMessage}
+          onApprove={approveRun}
+          onCancel={cancelActiveRun}
+          onNewTask={handleNewTask}
+          onLoadPatch={handleLoadPatch}
+          onDownloadPatch={runId => downloadRunArtifact(`/api/runs/${encodeURIComponent(runId)}/patch`, 'text/x-diff', `omnipilot-changes-${runId}.diff`)}
+          onDownloadEvidence={runId => downloadRunArtifact(`/api/runs/${encodeURIComponent(runId)}/evidence`, 'application/json', `omnipilot-evidence-${runId}.json`)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onFocusProject={() => document.getElementById('workflow-project')?.focus()}
+          projectConfig={{
+            project: inspectedProject,
+            savedConfig: savedProjectConfig,
+            ready: sourceType === 'template' || Boolean(inspectedProject && acceptanceScript),
+          }}
+          projects={projectOptions}
+          selectedProjectId={selectedProjectId}
+          onProjectChange={handleSelectProjectOption}
+          sending={sending}
+          busy={busy}
+          error={error}
+        />
 
         <AdvancedSection
+          key={advancedResetKey}
           diagnostics={diagnostics}
           run={run}
           events={events}
