@@ -65,6 +65,12 @@ export default function AdvancedSection({
             onAcceptanceScriptChange={projectConfig.onAcceptanceScriptChange}
             onInspect={projectConfig.onInspect}
             onCreateProject={projectConfig.onCreateProject}
+            areas={projectConfig.areas}
+            browse={projectConfig.browse}
+            onBrowse={projectConfig.onBrowse}
+            onAddArea={projectConfig.onAddArea}
+            onRemoveArea={projectConfig.onRemoveArea}
+            onSelectFolder={projectConfig.onSelectFolder}
             inspecting={projectConfig.inspecting}
             disabled={disabled || isRunning}
             error={projectConfig.error}

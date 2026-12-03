@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createLocalProject, listLocalProjects } from '../src/projects/localProjects.js';
@@ -46,4 +46,37 @@ describe('createLocalProject', () => {
       await expect(createLocalProject({ projectsRoot: root, name })).rejects.toThrow('Nombre de proyecto inválido');
     },
   );
+});
+
+describe('carpetas sin package.json', () => {
+  it('se inspeccionan como noPackage y sin scripts', async () => {
+    const { inspectLocalProject, setWorkspaceAreasProvider } = await import('../src/projects/localProjects.js');
+    const root = await makeRoot();
+    await mkdir(join(root, 'imagenes'));
+    setWorkspaceAreasProvider(async () => [root]);
+    try {
+      const project = await inspectLocalProject({ projectPath: join(root, 'imagenes') });
+      expect(project.noPackage).toBe(true);
+      expect(project.scripts).toEqual([]);
+    } finally {
+      setWorkspaceAreasProvider(async () => []);
+    }
+  });
+
+  it('valida la fuente sin prueba solo si no hay package.json', async () => {
+    const { validateLocalProjectSource, setWorkspaceAreasProvider, NO_ACCEPTANCE } = await import('../src/projects/localProjects.js');
+    const root = await makeRoot();
+    await mkdir(join(root, 'docs'));
+    await mkdir(join(root, 'con-codigo'));
+    await writeFile(join(root, 'con-codigo', 'package.json'), '{"name":"x","scripts":{"build":"node -e 1"}}');
+    setWorkspaceAreasProvider(async () => [root]);
+    try {
+      const ok = await validateLocalProjectSource({ projectPath: join(root, 'docs'), acceptanceScript: NO_ACCEPTANCE });
+      expect(ok.acceptanceScript).toBe(NO_ACCEPTANCE);
+      await expect(validateLocalProjectSource({ projectPath: join(root, 'con-codigo'), acceptanceScript: NO_ACCEPTANCE }))
+        .rejects.toThrow(/tiene package.json/i);
+    } finally {
+      setWorkspaceAreasProvider(async () => []);
+    }
+  });
 });

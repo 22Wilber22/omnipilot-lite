@@ -181,7 +181,8 @@ export default function PlanCard({
           ? 'Edición temporal en esta vista: se perderá al recargar hasta que pulses Convertir en tarea (el servidor validará el plan).'
           : 'Los modelos son una propuesta del orquestador; se aplicarán al ejecutar.'}
       </p>
-      {plan.acceptance && <p className="muted">Prueba de aceptación: <code>npm run {plan.acceptance}</code></p>}
+      {plan.acceptance === 'sin-prueba-de-aceptacion' && <p className="muted">Sin prueba de aceptación: los cambios no se verificarán.</p>}
+      {plan.acceptance && plan.acceptance !== 'sin-prueba-de-aceptacion' && <p className="muted">Prueba de aceptación: <code>npm run {plan.acceptance}</code></p>}
       {Array.isArray(plan.risks) && plan.risks.length > 0 && (
         <p className="muted">Riesgos: {plan.risks.join('; ')}</p>
       )}

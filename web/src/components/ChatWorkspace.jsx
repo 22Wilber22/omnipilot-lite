@@ -178,7 +178,7 @@ export default function ChatWorkspace({
         {projectConfig.savedConfig && (
           <div className="project-chip-bar">
             <button type="button" className="project-chip-btn" onClick={onFocusProject}>
-              <IconFile /> Proyecto: {projectConfig.savedConfig.projectName} · prueba: {projectConfig.savedConfig.acceptanceScript}
+              <IconFile /> Proyecto: {projectConfig.savedConfig.projectName} · {projectConfig.savedConfig.acceptanceScript === 'sin-prueba-de-aceptacion' ? 'sin prueba de aceptación' : `prueba: ${projectConfig.savedConfig.acceptanceScript}`}
               {projectConfig.savedConfig.targetScope ? ` · foco: ${projectConfig.savedConfig.targetScope}` : ''}
             </button>
           </div>

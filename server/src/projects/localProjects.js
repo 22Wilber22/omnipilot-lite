@@ -1,7 +1,7 @@
 import { cp, lstat, mkdir, readFile, readdir, realpath, rename, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
-import { basename, isAbsolute, join, relative, resolve, win32 } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { redact } from '../security/runArtifacts.js';
 import { containsSecretPattern } from '../selfimprove/gate.js';
 
@@ -79,7 +79,8 @@ export async function updateProjectContext({ projectName, projectDir, goal, file
     .filter(entry => entry.isDirectory() && !entry.name.startsWith('.') && !isExcludedProjectPath(entry.name))
     .map(entry => entry.name)
     .sort((a, b) => a.localeCompare(b, 'es'));
-  const packageInfo = await readPackage(projectDir);
+  const hasPackage = await hasPackageJson(projectDir);
+  const packageInfo = hasPackage ? await readPackage(projectDir) : { name: basename(projectDir), scripts: {} };
   const header = [
     `# Contexto: ${contextFileName(projectName).slice(0, -3)}`,
     `Carpetas: ${folders.length ? folders.map(folder => `\`${folder}\``).join(', ') : 'ninguna'}`,
@@ -156,7 +157,119 @@ async function rejectIncludedSymlinks(root, current = root) {
   }
 }
 
+// Áreas de trabajo: carpetas que el usuario agregó en Ajustes. Se validan cada vez que se usan.
+const SYSTEM_PATH_PREFIXES = ['/System', '/Library', '/usr', '/bin', '/sbin', '/etc', '/private/etc', '/dev', '/cores', '/opt', '/Applications'];
+const BLOCKED_HOME_NAMES = new Set(['library', '.ssh', '.aws', '.gnupg', '.omnipilot', '.trash', '.npm', '.docker', '.kube', '.config']);
+let workspaceAreasProvider = async () => [];
+
+export function setWorkspaceAreasProvider(provider) {
+  workspaceAreasProvider = provider;
+}
+
+function isInsideDir(base, target) {
+  return target === base || target.startsWith(base.endsWith('/') ? base : `${base}/`);
+}
+
+export function isBlockedHomePath(relativePath) {
+  const parts = String(relativePath).split(/[\\/]+/).filter(Boolean);
+  if (parts.length === 0) return false;
+  return BLOCKED_HOME_NAMES.has(parts[0].toLowerCase())
+    || parts.some(part => EXCLUDED_DIRECTORIES.has(part.toLowerCase()));
+}
+
+// Valida una carpeta antes de agregarla como área de trabajo. Devuelve su ruta real.
+export async function validateWorkspaceArea(input) {
+  if (typeof input !== 'string' || !isAbsolute(input.trim())) throw new Error('La carpeta debe tener una ruta absoluta');
+  const given = input.trim();
+  let stats;
+  try {
+    stats = await lstat(given);
+  } catch (error) {
+    if (error.code === 'ENOENT') throw new Error('La carpeta no existe');
+    throw error;
+  }
+  if (stats.isSymbolicLink()) throw new Error('No se permiten enlaces simbólicos como área de trabajo');
+  if (!stats.isDirectory()) throw new Error('El área de trabajo debe ser una carpeta');
+  const real = await realpath(given);
+  if (real === '/') throw new Error('La raíz del equipo no puede ser área de trabajo');
+  if (SYSTEM_PATH_PREFIXES.some(prefix => isInsideDir(prefix, real))) {
+    throw new Error('Esa ruta es del sistema y no puede ser área de trabajo');
+  }
+  const home = await realpath(homedir());
+  if (isInsideDir(home, real) && real !== home && isBlockedHomePath(relative(home, real))) {
+    throw new Error('Esa carpeta está protegida y no puede ser área de trabajo');
+  }
+  return real;
+}
+
+// Áreas válidas actuales (rutas reales). Un área que ya no es válida se ignora.
+async function currentWorkspaceAreas() {
+  const configured = await workspaceAreasProvider();
+  const areas = [];
+  for (const area of configured ?? []) {
+    try {
+      areas.push(await validateWorkspaceArea(area));
+    } catch {
+      // área inválida o eliminada: no se usa
+    }
+  }
+  return areas;
+}
+
+async function resolveAreaProject(projectPath) {
+  const real = await realpath(projectPath).catch(error => {
+    if (error.code === 'ENOENT') throw new Error(`Proyecto no existe: ${projectPath}`);
+    throw error;
+  });
+  const areas = await currentWorkspaceAreas();
+  const area = areas.find(a => isInsideDir(a, real));
+  if (!area) throw new Error('La carpeta no está dentro de un área de trabajo permitida');
+  if (!(await lstat(real)).isDirectory()) throw new Error('El proyecto debe ser una carpeta');
+  await rejectIncludedSymlinks(real);
+  return { root: area, sourceDir: real, projectPath: real };
+}
+
+// Lista las carpetas dentro de un área de trabajo. Sin ruta: lista las áreas.
+export async function listWorkspaceFolders({ path: target = '' } = {}) {
+  const areas = await currentWorkspaceAreas();
+  if (!target) {
+    const folders = [];
+    for (const area of areas) {
+      folders.push({ name: basename(area), projectPath: area, hasPackageJson: await hasPackageJson(area) });
+    }
+    return { path: '', parent: null, folders };
+  }
+  if (!isAbsolute(target)) throw new Error('La ruta debe ser absoluta');
+  const real = await realpath(target).catch(error => {
+    if (error.code === 'ENOENT') throw new Error('La carpeta no existe');
+    throw error;
+  });
+  const area = areas.find(a => isInsideDir(a, real));
+  if (!area) throw new Error('La carpeta no está dentro de un área de trabajo permitida');
+  if (!(await lstat(real)).isDirectory()) throw new Error('La ruta no es una carpeta');
+  const folders = [];
+  for (const entry of await readdir(real, { withFileTypes: true })) {
+    if (entry.name.startsWith('.') || !entry.isDirectory()) continue;
+    const childPath = join(real, entry.name);
+    if (isExcludedProjectPath(entry.name)) continue;
+    folders.push({ name: entry.name, projectPath: childPath, hasPackageJson: await hasPackageJson(childPath) });
+  }
+  folders.sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  return { path: real, parent: real === area ? null : dirname(real), folders };
+}
+
+async function hasPackageJson(dir) {
+  try {
+    return (await lstat(join(dir, 'package.json'))).isFile();
+  } catch {
+    return false;
+  }
+}
+
 async function resolveProject(projectsRoot, projectPath) {
+  if (typeof projectPath === 'string' && isAbsolute(projectPath.trim())) {
+    return resolveAreaProject(projectPath.trim());
+  }
   const root = await resolveProjectsRoot(projectsRoot);
   const normalizedPath = normalizeProjectPath(projectPath);
   const candidate = resolve(root, normalizedPath);
@@ -239,13 +352,23 @@ const SAFE_NEW_PROJECT_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/i;
 
 // Crea una carpeta nueva dentro de PROJECTS_ROOT con un package.json y un README mínimos.
 // El script "build" solo comprueba que exista README.md; el usuario puede cambiarlo.
-export async function createLocalProject({ projectsRoot, name }) {
+export async function createLocalProject({ projectsRoot, name, parentPath = '' }) {
   const projectName = typeof name === 'string' ? name.trim() : '';
   if (!SAFE_NEW_PROJECT_NAME_RE.test(projectName) || projectName.endsWith('.')) {
     throw new Error('Nombre de proyecto inválido: usa letras, números, punto, guion o guion bajo (máximo 63).');
   }
-  const root = await resolveProjectsRoot(projectsRoot);
-  const dir = join(root, projectName);
+  let dir;
+  let projectRef;
+  if (parentPath) {
+    const parent = await listWorkspaceFolders({ path: parentPath });
+    if (!parent.path) throw new Error('Elige una carpeta dentro de un área de trabajo');
+    dir = join(parent.path, projectName);
+    projectRef = dir;
+  } else {
+    const root = await resolveProjectsRoot(projectsRoot);
+    dir = join(root, projectName);
+    projectRef = projectName;
+  }
   try {
     await mkdir(dir);
   } catch (error) {
@@ -262,17 +385,24 @@ export async function createLocalProject({ projectsRoot, name }) {
   };
   await writeFile(join(dir, 'package.json'), `${JSON.stringify(packageJson, null, 2)}\n`, 'utf8');
   await writeFile(join(dir, 'README.md'), `# ${projectName}\n\nProyecto creado desde OmniPilot Lite.\n`, 'utf8');
-  return inspectLocalProject({ projectsRoot, projectPath: projectName });
+  return inspectLocalProject({ projectsRoot, projectPath: projectRef });
 }
+
+// Carpeta sin package.json: se puede trabajar en ella, pero sus ejecuciones no tienen prueba de aceptación.
+export const NO_ACCEPTANCE = 'sin-prueba-de-aceptacion';
 
 export async function inspectLocalProject({ projectsRoot, projectPath }) {
   const project = await resolveProject(projectsRoot, projectPath);
-  const packageInfo = await readPackage(project.sourceDir);
+  const hasPackage = await hasPackageJson(project.sourceDir);
+  const packageInfo = hasPackage
+    ? await readPackage(project.sourceDir)
+    : { name: basename(project.sourceDir), scripts: {} };
   return {
     name: packageInfo.name,
     projectPath: project.projectPath,
     scripts: Object.keys(packageInfo.scripts).filter(isAllowedAcceptanceScript).sort(),
     isGitRepository: await hasGitMetadata(project.sourceDir),
+    noPackage: !hasPackage,
   };
 }
 
@@ -281,6 +411,13 @@ export async function validateLocalProjectSource({ projectsRoot, projectPath, ac
     throw new Error('acceptanceScript requerido');
   }
   const script = acceptanceScript.trim();
+  if (script === NO_ACCEPTANCE) {
+    const project = await resolveProject(projectsRoot, projectPath);
+    if (await hasPackageJson(project.sourceDir)) {
+      throw new Error('Esta carpeta tiene package.json: elige un script de aceptación');
+    }
+    return { type: 'local-project', projectPath: project.projectPath, acceptanceScript: NO_ACCEPTANCE };
+  }
   if (!isAllowedAcceptanceScript(script)) {
     throw new Error(`Script de aceptación inexistente o no permitido por la allowlist segura: ${script}`);
   }

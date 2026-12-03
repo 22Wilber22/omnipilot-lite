@@ -9,7 +9,7 @@ import { codexConnector, codex2Connector } from '../connectors/codexConnector.js
 import { antigravityConnector } from '../connectors/antigravityConnector.js';
 import { resolveSafeWorkspacePath, initGitWorkspace, commitBaseline, captureGitPatch, getGitStatus } from '../security/workspaceGuard.js';
 import { redact } from '../security/runArtifacts.js';
-import { copyLocalProject, isExcludedProjectPath, captureAcceptanceManifest, verifyAcceptanceManifest, readProjectContext, updateProjectContext } from '../projects/localProjects.js';
+import { copyLocalProject, isExcludedProjectPath, captureAcceptanceManifest, verifyAcceptanceManifest, readProjectContext, updateProjectContext, NO_ACCEPTANCE } from '../projects/localProjects.js';
 import { claudeConnector } from '../connectors/claudeConnector.js';
 import { DEFAULT_USAGE_LEVELS } from './usageLevels.js';
 import { createUsageState, applyUsageSnapshot, recordProviderUsage, isBudgetExceeded, isUsdBudgetExceeded, parseBudgetUsd, usageSnapshot } from '../metrics/usageTracker.js';
@@ -61,7 +61,7 @@ export function createRun(goal, mode = 'demo', source = { type: 'template' }, bu
     : createPlan(mode);
   const skills = normalizeActiveSkillIds(activeSkills);
   const acceptanceLabel = normalizedSource.type === 'local-project'
-    ? `npm run ${normalizedSource.acceptanceScript}`
+    ? (normalizedSource.acceptanceScript === NO_ACCEPTANCE ? 'sin prueba de aceptación' : `npm run ${normalizedSource.acceptanceScript}`)
     : ACCEPTANCE_COMMAND;
   const delegation = buildOddDelegation({ antigravityAvailable: false, acceptanceLabel });
   const run = {
@@ -299,7 +299,14 @@ export async function startRun(
     if (run.source.type === 'local-project') {
       await mkdir(dir, { recursive: true });
       await copyLocalProject({ projectsRoot, ...run.source, destination: workspace });
-      run.acceptanceManifest = await captureAcceptanceManifest(workspace, run.source.acceptanceScript);
+      if (run.source.acceptanceScript === NO_ACCEPTANCE) {
+        if (await fileExists(join(workspace, 'package.json'))) {
+          throw new Error('La carpeta ahora tiene package.json: elige un script de aceptación');
+        }
+        run.acceptanceManifest = null;
+      } else {
+        run.acceptanceManifest = await captureAcceptanceManifest(workspace, run.source.acceptanceScript);
+      }
       await runDependencyPreflight({ run, workspace, runner, signal: run.controller.signal, logEvent });
     } else {
       await mkdir(workspace, { recursive: true });
@@ -742,6 +749,11 @@ async function runCodexFlow({ run, dir, workspace, codex, antigravity, antigravi
 }
 
 async function runAcceptanceVerify({ run, workspace, runner, logEvent, recordStep }) {
+  if (run.source.type === 'local-project' && run.source.acceptanceScript === NO_ACCEPTANCE) {
+    await recordStep('local-verifier', 'skipped', 'Sin prueba de aceptación: los cambios no están verificados', 0, []);
+    await logEvent('verification.skipped', 'Sin prueba de aceptación: los cambios no están verificados', { passed: null });
+    return { code: 0, ms: 0, skipped: true, stdout: '', stderr: '' };
+  }
   if (run.source.type === 'local-project') {
     await verifyAcceptanceManifest(workspace, run.acceptanceManifest);
   }

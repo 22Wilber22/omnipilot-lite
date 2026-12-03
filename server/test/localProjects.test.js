@@ -81,13 +81,14 @@ describe('proyectos locales permitidos', () => {
       projectPath: 'sample-project',
       scripts: ['lint', 'test'],
       isGitRepository: true,
+      noPackage: false,
     });
   });
 
   it('rechaza escapes, rutas absolutas y PROJECTS_ROOT inexistente', async () => {
     const projectsRoot = await makeTempDir('omnipilot-projects-');
     await expect(inspectLocalProject({ projectsRoot, projectPath: '../escape' })).rejects.toThrow(/fuera de PROJECTS_ROOT/i);
-    await expect(inspectLocalProject({ projectsRoot, projectPath: '/tmp/escape' })).rejects.toThrow(/fuera de PROJECTS_ROOT/i);
+    await expect(inspectLocalProject({ projectsRoot, projectPath: '/tmp/escape' })).rejects.toThrow(/no existe|área de trabajo permitida/i);
     await expect(inspectLocalProject({ projectsRoot: join(projectsRoot, 'missing'), projectPath: 'project' })).rejects.toThrow(/PROJECTS_ROOT no existe/i);
   });
 

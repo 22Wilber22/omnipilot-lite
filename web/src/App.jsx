@@ -49,6 +49,8 @@ export default function App() {
   const [projectPath, setProjectPath] = useState('');
   const [inspectedProject, setInspectedProject] = useState(null);
   const [localProjects, setLocalProjects] = useState([]);
+  const [workspaceAreas, setWorkspaceAreas] = useState([]);
+  const [browse, setBrowse] = useState({ path: '', parent: null, folders: [] });
   // Cambia al empezar una tarea nueva: remonta Avanzado y lo deja plegado.
   const [advancedResetKey, setAdvancedResetKey] = useState(0);
   const [acceptanceScript, setAcceptanceScript] = useState('build');
@@ -401,7 +403,7 @@ export default function App() {
     }
     if (!activeConvId || !sourceMessageId) return;
     if (sourceType === 'local-project' && (!inspectedProject || !acceptanceScript)) {
-      setError('Configura primero el proyecto en Avanzado antes de ejecutar.');
+      setError('Elige un área de trabajo y una carpeta en Avanzado → Proyecto de trabajo antes de dejar la tarea.');
       return;
     }
     try {
@@ -477,7 +479,7 @@ export default function App() {
         method: 'POST',
         body: { projectPath: targetPath },
       });
-      const defaultScript = pickDefaultAcceptanceScript(project.scripts);
+      const defaultScript = project.noPackage ? 'sin-prueba-de-aceptacion' : pickDefaultAcceptanceScript(project.scripts);
       setInspectedProject(project);
       setAcceptanceScript(defaultScript);
       return { project, acceptanceScript: defaultScript };
@@ -494,17 +496,57 @@ export default function App() {
     }
   }
 
-  async function createProject(name) {
+  async function loadAreas() {
+    const data = await apiRequest(token, '/api/workspace-areas/folders');
+    setWorkspaceAreas(data.folders ?? []);
+  }
+
+  async function browseTo(path) {
+    if (!path) {
+      setBrowse({ path: '', parent: null, folders: [] });
+      return;
+    }
+    try {
+      setProjectError('');
+      setBrowse(await apiRequest(token, `/api/workspace-areas/folders?path=${encodeURIComponent(path)}`));
+    } catch (browseError) {
+      setProjectError(browseError.message);
+    }
+  }
+
+  async function addWorkspaceArea(path) {
+    try {
+      setProjectError('');
+      await apiRequest(token, '/api/workspace-areas', { method: 'POST', body: { path } });
+      await loadAreas();
+      return true;
+    } catch (addError) {
+      setProjectError(addError.message);
+      return false;
+    }
+  }
+
+  async function removeWorkspaceArea(path) {
+    try {
+      setProjectError('');
+      await apiRequest(token, '/api/workspace-areas/remove', { method: 'POST', body: { path } });
+      await loadAreas();
+      setBrowse({ path: '', parent: null, folders: [] });
+    } catch (removeError) {
+      setProjectError(removeError.message);
+    }
+  }
+
+  async function createProject(name, parentPath = '') {
     try {
       setInspectingProject(true);
       setProjectError('');
       const created = await apiRequest(token, '/api/projects/create', {
         method: 'POST',
-        body: { name },
+        body: { name, parentPath },
       });
-      const list = await apiRequest(token, '/api/projects').then(d => d.projects ?? []).catch(() => null);
-      if (list) setLocalProjects(list);
       await handleSelectProjectOption(`local:${created.projectPath}`);
+      await browseTo(parentPath);
       return true;
     } catch (createError) {
       setProjectError(createError.message);
@@ -609,6 +651,11 @@ export default function App() {
   const selectedProjectId = sourceType === 'local-project' && (inspectedProject?.projectPath || projectPath)
     ? `local:${inspectedProject?.projectPath || projectPath}`
     : 'template';
+  useEffect(() => {
+    if (!token) return;
+    loadAreas().catch(() => setWorkspaceAreas([]));
+  }, [token]);
+
   useEffect(() => {
     if (!token) return;
     apiRequest(token, '/api/projects')
@@ -719,6 +766,12 @@ export default function App() {
             onAcceptanceScriptChange: setAcceptanceScript,
             onInspect: () => inspectProject(),
             onCreateProject: createProject,
+            areas: workspaceAreas,
+            browse,
+            onBrowse: browseTo,
+            onAddArea: addWorkspaceArea,
+            onRemoveArea: removeWorkspaceArea,
+            onSelectFolder: path => handleSelectProjectOption(`local:${path}`),
             inspecting: inspectingProject,
             error: projectError,
           }}

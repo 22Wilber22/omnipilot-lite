@@ -49,6 +49,7 @@ export const settingsSchema = z.object({
     antigravity: z.enum(USAGE_LEVELS).default(DEFAULT_USAGE_LEVELS.antigravity),
     claude: z.enum(USAGE_LEVELS).default(DEFAULT_USAGE_LEVELS.claude),
   }).strict().default({ ...DEFAULT_USAGE_LEVELS }),
+  workspaceAreas: z.array(z.string().min(1).max(1024)).max(20).default([]),
   updatedAt: z.string().optional(),
 }).strict();
 
@@ -65,6 +66,7 @@ const settingsPatchSchema = z.object({
   runBudgetUsd: z.number().finite().gt(0).lte(100).nullable().optional(),
   roles: z.object(Object.fromEntries(ORCHESTRATOR_ROLES.map(id => [id, z.enum(ROLE_AGENT_CHOICES).optional()]))).strict().optional(),
   usageLevels: z.object(Object.fromEntries(USAGE_PROVIDERS.map(id => [id, z.enum(USAGE_LEVELS).optional()]))).strict().optional(),
+  workspaceAreas: z.array(z.string().min(1).max(1024)).max(20).optional(),
 }).strict();
 
 export const DEFAULT_SETTINGS = Object.freeze({
@@ -80,6 +82,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   runBudgetUsd: null,
   usageLevels: { ...DEFAULT_USAGE_LEVELS },
   roles: { ...DEFAULT_ROLES },
+  workspaceAreas: [],
 });
 
 export function createSettingsStore(filePath) {

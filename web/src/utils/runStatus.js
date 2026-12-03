@@ -75,7 +75,7 @@ export function getRunStatusLabel(run, events = []) {
   if (!run?.status) return '';
   if (run.status === 'pending') return 'Pendiente de aprobación';
   if (run.status === 'running') return 'En ejecución';
-  if (run.status === 'completed') return 'Pruebas aprobadas';
+  if (run.status === 'completed') return run.source?.acceptanceScript === 'sin-prueba-de-aceptacion' ? 'Completada sin prueba de aceptación' : 'Pruebas aprobadas';
   if (run.status === 'cancelled') return 'Ejecución cancelada';
 
   const detail = extractFailureDetail(run, events);
@@ -85,9 +85,15 @@ export function getRunStatusLabel(run, events = []) {
   return detail ? `Fallido (${detail})` : 'Fallido';
 }
 
+const NO_ACCEPTANCE_SCRIPT = 'sin-prueba-de-aceptacion';
+
 export function getAcceptanceLabel(run) {
   const planAcceptance = run?.executionPlan?.acceptance;
+  if (planAcceptance === NO_ACCEPTANCE_SCRIPT) return 'sin prueba de aceptación';
   if (planAcceptance) return `npm run ${planAcceptance}`;
+  if (run?.source?.type === 'local-project' && run.source.acceptanceScript === NO_ACCEPTANCE_SCRIPT) {
+    return 'sin prueba de aceptación';
+  }
   if (run?.source?.type === 'local-project' && run.source.acceptanceScript) {
     return `npm run ${run.source.acceptanceScript}`;
   }
@@ -151,7 +157,7 @@ export function buildActivityMessages(events = []) {
       list.push({ id: ev.seq, actor: 'Verificador local', kind: ev.passed ? 'ok' : 'fail', text: ev.message, time: ev.at.slice(11, 19) });
     } else if (ev.type === 'plan' && ev.source) {
       const source = ev.source === 'local-project' ? ev.projectPath : 'Plantilla de demostración';
-      const script = ev.acceptanceScript ? ` · npm run ${ev.acceptanceScript}` : '';
+      const script = ev.acceptanceScript === NO_ACCEPTANCE_SCRIPT ? ' · sin prueba de aceptación' : (ev.acceptanceScript ? ` · npm run ${ev.acceptanceScript}` : '');
       list.push({ id: ev.seq, actor: 'OmniPilot', kind: 'verify', text: `Fuente: ${source}${script}`, time: ev.at.slice(11, 19) });
     }
   }

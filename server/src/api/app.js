@@ -19,7 +19,16 @@ import {
   buildConceptualPlanReply,
   validatePlan,
 } from '../orchestrator/chatOrchestrator.js';
-import { createLocalProject, inspectLocalProject, listLocalProjects, validateLocalProjectSource } from '../projects/localProjects.js';
+import {
+  NO_ACCEPTANCE,
+  createLocalProject,
+  inspectLocalProject,
+  listLocalProjects,
+  listWorkspaceFolders,
+  setWorkspaceAreasProvider,
+  validateLocalProjectSource,
+  validateWorkspaceArea,
+} from '../projects/localProjects.js';
 import { buildEvidenceDocument, readSafePatch } from '../security/runArtifacts.js';
 
 export const DEFAULT_CONVERSATIONS_DIR = fileURLToPath(new URL('../../../data/conversations', import.meta.url));
@@ -88,6 +97,7 @@ export function createApp({
 
   const conversations = createConversationStore(conversationsDir);
   const settingsStore = createSettingsStore(settingsPath);
+  setWorkspaceAreasProvider(async () => (await settingsStore.get()).workspaceAreas);
   const runToConversation = new Map();
   const allowedOrigins = new Set(['http://127.0.0.1:5173', 'http://localhost:5173']);
 
@@ -183,9 +193,41 @@ export function createApp({
     }
   });
 
+  app.get('/api/workspace-areas/folders', async (req, res) => {
+    try {
+      res.json(await listWorkspaceFolders({ path: typeof req.query.path === 'string' ? req.query.path : '' }));
+    } catch (e) {
+      res.status(400).json({ error: e.message });
+    }
+  });
+
+  app.post('/api/workspace-areas', async (req, res) => {
+    try {
+      const area = await validateWorkspaceArea(req.body?.path);
+      const current = (await settingsStore.get()).workspaceAreas;
+      const next = current.includes(area) ? current : [...current, area];
+      if (next.length > 20) throw new Error('Máximo 20 áreas de trabajo');
+      await settingsStore.update({ workspaceAreas: next });
+      res.status(201).json({ areas: next });
+    } catch (e) {
+      res.status(400).json({ error: e.message });
+    }
+  });
+
+  app.post('/api/workspace-areas/remove', async (req, res) => {
+    try {
+      const current = (await settingsStore.get()).workspaceAreas;
+      const next = current.filter(area => area !== req.body?.path);
+      await settingsStore.update({ workspaceAreas: next });
+      res.json({ areas: next });
+    } catch (e) {
+      res.status(400).json({ error: e.message });
+    }
+  });
+
   app.post('/api/projects/create', async (req, res) => {
     try {
-      const project = await createLocalProject({ projectsRoot, name: req.body?.name });
+      const project = await createLocalProject({ projectsRoot, name: req.body?.name, parentPath: req.body?.parentPath || '' });
       res.status(201).json(project);
     } catch (e) {
       res.status(400).json({ error: e.message });
@@ -778,7 +820,9 @@ export function createApp({
         const finalStatus = ['completed', 'failed', 'cancelled', 'baseline_failed', 'acceptance_manifest_changed'].includes(run.status) ? run.status : 'failed';
         await conversations.updateStatus(convId, finalStatus);
         const label = finalStatus === 'completed'
-          ? 'Ejecución completada: pruebas aprobadas.'
+          ? (run.source?.acceptanceScript === NO_ACCEPTANCE
+            ? 'Ejecución completada sin prueba de aceptación: los cambios no están verificados.'
+            : 'Ejecución completada: pruebas aprobadas.')
           : (finalStatus === 'cancelled'
             ? 'Ejecución cancelada por el usuario.'
             : (finalStatus === 'baseline_failed'
