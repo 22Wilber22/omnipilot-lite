@@ -235,6 +235,36 @@ export async function listLocalProjects({ projectsRoot } = {}) {
   return projects.sort((a, b) => a.name.localeCompare(b.name, 'es'));
 }
 
+const SAFE_NEW_PROJECT_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/i;
+
+// Crea una carpeta nueva dentro de PROJECTS_ROOT con un package.json y un README mínimos.
+// El script "build" solo comprueba que exista README.md; el usuario puede cambiarlo.
+export async function createLocalProject({ projectsRoot, name }) {
+  const projectName = typeof name === 'string' ? name.trim() : '';
+  if (!SAFE_NEW_PROJECT_NAME_RE.test(projectName) || projectName.endsWith('.')) {
+    throw new Error('Nombre de proyecto inválido: usa letras, números, punto, guion o guion bajo (máximo 63).');
+  }
+  const root = await resolveProjectsRoot(projectsRoot);
+  const dir = join(root, projectName);
+  try {
+    await mkdir(dir);
+  } catch (error) {
+    if (error.code === 'EEXIST') throw new Error(`Ya existe un proyecto llamado ${projectName}`);
+    throw error;
+  }
+  const packageJson = {
+    name: projectName,
+    private: true,
+    version: '0.1.0',
+    scripts: {
+      build: "node -e \"require('fs').accessSync('README.md')\"",
+    },
+  };
+  await writeFile(join(dir, 'package.json'), `${JSON.stringify(packageJson, null, 2)}\n`, 'utf8');
+  await writeFile(join(dir, 'README.md'), `# ${projectName}\n\nProyecto creado desde OmniPilot Lite.\n`, 'utf8');
+  return inspectLocalProject({ projectsRoot, projectPath: projectName });
+}
+
 export async function inspectLocalProject({ projectsRoot, projectPath }) {
   const project = await resolveProject(projectsRoot, projectPath);
   const packageInfo = await readPackage(project.sourceDir);

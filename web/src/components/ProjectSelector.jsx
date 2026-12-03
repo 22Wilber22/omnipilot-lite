@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { IconFile } from './Icons.jsx';
 
 export default function ProjectSelector({
@@ -9,11 +10,21 @@ export default function ProjectSelector({
   acceptanceScript,
   onAcceptanceScriptChange,
   onInspect,
+  onCreateProject,
   inspecting,
   disabled,
   error,
 }) {
   const controlsDisabled = disabled || inspecting;
+  const [newName, setNewName] = useState('');
+
+  async function submitNewProject(event) {
+    event.preventDefault();
+    const name = newName.trim();
+    if (!name || !onCreateProject) return;
+    const created = await onCreateProject(name);
+    if (created) setNewName('');
+  }
 
   return (
     <section className="project-picker" aria-labelledby="project-picker-title">
@@ -89,6 +100,23 @@ export default function ProjectSelector({
               {inspecting ? 'Inspeccionando...' : (project ? 'Verificar de nuevo' : 'Inspeccionar proyecto')}
             </button>
           </div>
+
+          <form className="new-project-row" onSubmit={submitNewProject}>
+            <div className="project-path-field">
+              <label htmlFor="new-project-name">Crear proyecto nuevo</label>
+              <input
+                id="new-project-name"
+                type="text"
+                value={newName}
+                onChange={event => setNewName(event.target.value)}
+                placeholder="mi-app"
+                autoComplete="off"
+                spellCheck="false"
+                disabled={controlsDisabled}
+              />
+            </div>
+            <button type="submit" className="secondary" disabled={controlsDisabled || !newName.trim()}>Crear carpeta</button>
+          </form>
 
           {error && <p className="error" role="alert">{error}</p>}
 

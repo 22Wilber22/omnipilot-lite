@@ -43,6 +43,7 @@ export default function ProjectModal({
             acceptanceScript={projectConfig.acceptanceScript}
             onAcceptanceScriptChange={projectConfig.onAcceptanceScriptChange}
             onInspect={projectConfig.onInspect}
+            onCreateProject={projectConfig.onCreateProject}
             inspecting={projectConfig.inspecting}
             disabled={disabled}
             error={projectConfig.error}

@@ -103,7 +103,8 @@ export default function App() {
     return list;
   }
 
-  function applyProjectConfig(cfg) {
+  // knownProject: resultado real de la inspección, si lo hay. Sin él no se inventa el dato de Git.
+  function applyProjectConfig(cfg, knownProject = null) {
     if (!cfg) return;
     setSavedProjectConfig(cfg);
     setSourceType(cfg.sourceType);
@@ -112,12 +113,14 @@ export default function App() {
     if (cfg.sourceType === 'local-project') {
       setProjectPath(cfg.projectPath || '');
       setAcceptanceScript(cfg.acceptanceScript || '');
-      setInspectedProject({
-        name: cfg.projectName || cfg.projectPath,
-        projectPath: cfg.projectPath,
-        scripts: cfg.acceptanceScript ? [cfg.acceptanceScript] : [],
-        isGitRepository: true,
-      });
+      setInspectedProject(knownProject?.projectPath === cfg.projectPath
+        ? knownProject
+        : {
+          name: cfg.projectName || cfg.projectPath,
+          projectPath: cfg.projectPath,
+          scripts: cfg.acceptanceScript ? [cfg.acceptanceScript] : [],
+          isGitRepository: false,
+        });
     } else {
       setProjectPath('');
       setAcceptanceScript('');
@@ -491,6 +494,26 @@ export default function App() {
     }
   }
 
+  async function createProject(name) {
+    try {
+      setInspectingProject(true);
+      setProjectError('');
+      const created = await apiRequest(token, '/api/projects/create', {
+        method: 'POST',
+        body: { name },
+      });
+      const list = await apiRequest(token, '/api/projects').then(d => d.projects ?? []).catch(() => null);
+      if (list) setLocalProjects(list);
+      await handleSelectProjectOption(`local:${created.projectPath}`);
+      return true;
+    } catch (createError) {
+      setProjectError(createError.message);
+      return false;
+    } finally {
+      setInspectingProject(false);
+    }
+  }
+
   async function handleSelectProjectOption(optionId) {
     if (optionId === 'template') {
       changeSourceType('template');
@@ -513,7 +536,7 @@ export default function App() {
           targetScope,
           dependencyInstallMode,
         });
-        if (saved) applyProjectConfig(saved);
+        if (saved) applyProjectConfig(saved, result.project);
       }
     }
   }
@@ -695,6 +718,7 @@ export default function App() {
             acceptanceScript,
             onAcceptanceScriptChange: setAcceptanceScript,
             onInspect: () => inspectProject(),
+            onCreateProject: createProject,
             inspecting: inspectingProject,
             error: projectError,
           }}

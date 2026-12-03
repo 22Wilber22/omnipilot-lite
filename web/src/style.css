@@ -490,3 +490,5 @@ html, body, #root { overflow-x: hidden; }
 .queued-text { flex: 1; overflow-wrap: anywhere; }
 .queued-edit { flex: 1; display: grid; gap: 6px; }
 .queued-edit textarea { width: 100%; resize: vertical; }
+
+.new-project-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; }

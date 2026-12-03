@@ -64,6 +64,7 @@ export default function AdvancedSection({
             acceptanceScript={projectConfig.acceptanceScript}
             onAcceptanceScriptChange={projectConfig.onAcceptanceScriptChange}
             onInspect={projectConfig.onInspect}
+            onCreateProject={projectConfig.onCreateProject}
             inspecting={projectConfig.inspecting}
             disabled={disabled || isRunning}
             error={projectConfig.error}

@@ -19,7 +19,7 @@ import {
   buildConceptualPlanReply,
   validatePlan,
 } from '../orchestrator/chatOrchestrator.js';
-import { inspectLocalProject, listLocalProjects, validateLocalProjectSource } from '../projects/localProjects.js';
+import { createLocalProject, inspectLocalProject, listLocalProjects, validateLocalProjectSource } from '../projects/localProjects.js';
 import { buildEvidenceDocument, readSafePatch } from '../security/runArtifacts.js';
 
 export const DEFAULT_CONVERSATIONS_DIR = fileURLToPath(new URL('../../../data/conversations', import.meta.url));
@@ -178,6 +178,15 @@ export function createApp({
   app.get('/api/projects', async (_req, res) => {
     try {
       res.json({ projects: await listLocalProjects({ projectsRoot }) });
+    } catch (e) {
+      res.status(400).json({ error: e.message });
+    }
+  });
+
+  app.post('/api/projects/create', async (req, res) => {
+    try {
+      const project = await createLocalProject({ projectsRoot, name: req.body?.name });
+      res.status(201).json(project);
     } catch (e) {
       res.status(400).json({ error: e.message });
     }
