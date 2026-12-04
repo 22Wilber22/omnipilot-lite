@@ -4,13 +4,32 @@ import RoleSelect from './RoleSelect.jsx';
 import SkillCard from './SkillCard.jsx';
 import { StatusBadge } from './UiPrimitives.jsx';
 
+const ROLE_AGENT_OPTIONS = [
+  { value: 'auto', label: 'Automático (el orquestador elige)' },
+  { value: 'antigravity', label: 'Antigravity' },
+  { value: 'codex', label: 'Codex' },
+  { value: 'claude', label: 'Claude' },
+];
+
 const NEXT_STATUS = {
   suggested: 'installed',
   installed: 'active',
   active: 'suggested',
 };
 
-const USAGE_OPTIONS = ['Mínimo', 'Bajo', 'Medio', 'Alto', 'Máximo'];
+// Lista dinámica: cada IA del orquestador aparece aquí con su nivel de uso.
+const USAGE_PROVIDERS = [
+  { id: 'codex', label: 'Codex' },
+  { id: 'antigravity', label: 'Antigravity' },
+  { id: 'claude', label: 'Claude' },
+];
+const USAGE_OPTIONS = [
+  { value: 'minimo', label: 'Mínimo' },
+  { value: 'bajo', label: 'Bajo' },
+  { value: 'medio', label: 'Medio' },
+  { value: 'alto', label: 'Alto' },
+  { value: 'maximo', label: 'Máximo' },
+];
 const BUDGET_OPTIONS = [10000, 20000, 40000, 80000];
 
 export default function SettingsDrawer({
@@ -132,18 +151,20 @@ export default function SettingsDrawer({
                     <option key={m} value={`agy:${m}`}>Antigravity · {m}</option>
                   ))}
                   <option value="codex">Codex (read-only)</option>
+                  <option value="claude">Claude (orquestador, sin herramientas)</option>
                 </select>
               </div>
               <div className="kv-row">
-                <label htmlFor="chat-style">Estilo de respuesta</label>
+                <label htmlFor="token-level">Uso</label>
                 <select
-                  id="chat-style"
-                  value={chatSettings?.chatStyle || 'fast'}
-                  onChange={e => onUpdateChatSettings({ chatStyle: e.target.value })}
+                  id="token-level"
+                  value={chatSettings?.tokenLevel || 'low'}
+                  onChange={e => onUpdateChatSettings({ tokenLevel: e.target.value })}
                   disabled={!diagnostics || busy}
                 >
-                  <option value="fast">Rápido (90 palabras, bajo esfuerzo)</option>
-                  <option value="detailed">Detallado</option>
+                  <option value="low">Bajo (respuestas cortas, plan de hasta 3 pasos)</option>
+                  <option value="medium">Medio (hasta 180 palabras, plan de hasta 5 pasos)</option>
+                  <option value="high">Alto (hasta 320 palabras, plan de hasta 8 pasos)</option>
                 </select>
               </div>
             </div>
@@ -159,37 +180,30 @@ export default function SettingsDrawer({
                 id="role-plan"
                 label="Planificación"
                 value={roles.plan}
-                onChange={v => setRoles(r => ({ ...r, plan: v }))}
-                options={[
-                  { value: 'antigravity', label: 'Antigravity' },
-                  { value: 'codex', label: 'Codex' },
-                ]}
+                onChange={v => onUpdateChatSettings({ roles: { plan: v } })}
+                options={ROLE_AGENT_OPTIONS}
                 note={diagnostics && !agyOk ? 'Antigravity no detectado aún (hará fallback si no está disponible).' : ''}
               />
               <RoleSelect
                 id="role-implement"
                 label="Implementación"
                 value={roles.implement}
-                onChange={v => setRoles(r => ({ ...r, implement: v }))}
-                options={[{ value: 'codex', label: 'Codex' }]}
-                note="Antigravity solo opera en modo lectura (--mode plan)."
+                onChange={v => onUpdateChatSettings({ roles: { implement: v } })}
+                options={ROLE_AGENT_OPTIONS}
               />
               <RoleSelect
                 id="role-review"
                 label="Revisión"
                 value={roles.review}
-                onChange={v => setRoles(r => ({ ...r, review: v }))}
-                options={[
-                  { value: 'antigravity', label: 'Antigravity' },
-                  { value: 'codex-readonly', label: 'Codex (solo lectura)' },
-                ]}
+                onChange={v => onUpdateChatSettings({ roles: { review: v } })}
+                options={ROLE_AGENT_OPTIONS}
               />
               <RoleSelect
                 id="role-fix"
                 label="Corrección"
                 value={roles.fix}
-                onChange={v => setRoles(r => ({ ...r, fix: v }))}
-                options={[{ value: 'codex', label: 'Codex' }]}
+                onChange={v => onUpdateChatSettings({ roles: { fix: v } })}
+                options={ROLE_AGENT_OPTIONS}
               />
               <RoleSelect
                 id="role-verify"
@@ -198,7 +212,7 @@ export default function SettingsDrawer({
               />
             </div>
             <p className="muted" style={{ marginTop: 10 }}>
-              La aplicación de estos roles a futuras ejecuciones se conectará al backend en el siguiente sprint.
+              Automático: el orquestador elige el agente de cada paso. Si eliges un agente, todos los pasos de ese rol lo usan.
             </p>
           </section>
 
@@ -218,18 +232,19 @@ export default function SettingsDrawer({
           <section className="settings-block">
             <h3>E. Uso de IA</h3>
             <div className="kv-list">
-              <div className="kv-row">
-                <label htmlFor="usage-codex">Codex</label>
-                <select id="usage-codex" value={usageLevels.codex} onChange={e => setUsageLevels(u => ({ ...u, codex: e.target.value }))}>
-                  {USAGE_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
-                </select>
-              </div>
-              <div className="kv-row">
-                <label htmlFor="usage-agy">Antigravity</label>
-                <select id="usage-agy" value={usageLevels.antigravity} onChange={e => setUsageLevels(u => ({ ...u, antigravity: e.target.value }))}>
-                  {USAGE_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
-                </select>
-              </div>
+              {USAGE_PROVIDERS.map(({ id, label }) => (
+                <div className="kv-row" key={id}>
+                  <label htmlFor={`usage-${id}`}>{label}</label>
+                  <select
+                    id={`usage-${id}`}
+                    value={chatSettings?.usageLevels?.[id] ?? 'bajo'}
+                    onChange={e => onUpdateChatSettings({ usageLevels: { [id]: e.target.value } })}
+                    disabled={!diagnostics || busy}
+                  >
+                    {USAGE_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                  </select>
+                </div>
+              ))}
               <div className="kv-row">
                 <label htmlFor="budget-codex">Presupuesto local · Codex</label>
                 <select

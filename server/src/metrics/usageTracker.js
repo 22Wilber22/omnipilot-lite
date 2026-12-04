@@ -4,6 +4,7 @@ import { z } from 'zod';
 export const DEFAULT_BUDGETS = Object.freeze({
   codex: 40000,
   antigravity: 20000,
+  claude: 40000,
 });
 
 const budgetUsdSchema = z.number().gt(0).lte(100);
@@ -66,6 +67,7 @@ export function classifyUsageLevel(tokens, budget) {
 export function createUsageState(budgets = {}, { budgetUsd = null, rates = {} } = {}) {
   const codexRate = Math.max(0, Number(rates?.codex) || 0);
   const agyRate = Math.max(0, Number(rates?.antigravity) || 0);
+  const claudeRate = Math.max(0, Number(rates?.claude) || 0);
   const resolvedBudgetUsd = budgetUsd !== null && budgetUsd !== undefined
     ? parseBudgetUsd(budgetUsd)
     : (budgets?.budgetUsd !== undefined ? parseBudgetUsd(budgets.budgetUsd) : null);
@@ -93,6 +95,16 @@ export function createUsageState(budgets = {}, { budgetUsd = null, rates = {} } 
       usdPer1kTokens: agyRate,
       costUsd: 0,
     },
+    claude: {
+      tokens: 0,
+      budget: sanitizeBudget(budgets?.claude, DEFAULT_BUDGETS.claude),
+      pct: 0,
+      level: 'idle',
+      limitReached: false,
+      reported: false,
+      usdPer1kTokens: claudeRate,
+      costUsd: 0,
+    },
     verifier: {
       tokens: 0,
       budget: 0,
@@ -108,7 +120,7 @@ export function createUsageState(budgets = {}, { budgetUsd = null, rates = {} } 
 
 export function applyUsageSnapshot(usageState, snapshot) {
   if (!usageState || !snapshot) return;
-  for (const key of ['codex', 'antigravity']) {
+  for (const key of ['codex', 'antigravity', 'claude']) {
     const cfg = snapshot.providers?.[key];
     if (usageState[key] && cfg) {
       if (typeof cfg.usdPer1kTokens === 'number' && cfg.usdPer1kTokens >= 0) {
@@ -122,6 +134,28 @@ export function applyUsageSnapshot(usageState, snapshot) {
   if (snapshot.runBudgetUsd !== undefined && usageState.budgetUsd === null) {
     usageState.budgetUsd = parseBudgetUsd(snapshot.runBudgetUsd);
   }
+}
+
+export function usageSnapshot(usageState) {
+  const provider = entry => ({
+    tokens: entry?.tokens ?? null,
+    budget: entry?.budget ?? 0,
+    pct: entry?.pct ?? 0,
+    level: entry?.level ?? 'unavailable',
+    limitReached: Boolean(entry?.limitReached),
+    reported: Boolean(entry?.reported),
+    usdPer1kTokens: entry?.usdPer1kTokens ?? 0,
+    costUsd: entry?.costUsd ?? 0,
+  });
+  return {
+    costUsd: usageState?.costUsd ?? 0,
+    costUsdPartial: Boolean(usageState?.costUsdPartial),
+    budgetUsd: usageState?.budgetUsd ?? null,
+    codex: provider(usageState?.codex),
+    antigravity: provider(usageState?.antigravity),
+    claude: provider(usageState?.claude),
+    verifier: provider(usageState?.verifier),
+  };
 }
 
 export function recordProviderUsage(usageState, provider, totalTokens, usdPer1kTokens) {
@@ -151,7 +185,7 @@ export function recordProviderUsage(usageState, provider, totalTokens, usdPer1kT
     usageState.costUsdPartial = true;
   }
   entry.costUsd = roundUsd((entry.tokens / 1000) * rate);
-  usageState.costUsd = roundUsd((usageState.codex?.costUsd || 0) + (usageState.antigravity?.costUsd || 0));
+  usageState.costUsd = roundUsd((usageState.codex?.costUsd || 0) + (usageState.antigravity?.costUsd || 0) + (usageState.claude?.costUsd || 0));
 }
 
 export function isBudgetExceeded(usageState, provider) {

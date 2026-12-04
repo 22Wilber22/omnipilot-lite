@@ -4,9 +4,10 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
 const planStepSchema = z.object({
-  id: z.number(),
+  id: z.union([z.number(), z.string()]),
   role: z.string(),
   agent: z.string().default(''),
+  model: z.string().nullable().optional(),
   title: z.string(),
 });
 

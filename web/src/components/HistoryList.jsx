@@ -27,9 +27,9 @@ export default function HistoryList({ items, activeId, connected, onNewTask, onS
         className="primary full"
         onClick={onNewTask}
         disabled={!connected || busy}
-        aria-label="Crear nueva tarea"
+        aria-label="Crear nueva conversación"
       >
-        <IconPlus /> Nueva tarea
+        <IconPlus /> Nueva conversación
       </button>
 
       {!connected && (
@@ -37,7 +37,7 @@ export default function HistoryList({ items, activeId, connected, onNewTask, onS
       )}
 
       {connected && items.length === 0 && (
-        <p className="muted">Sin chats todavía. Escribe un mensaje o pulsa Nueva tarea.</p>
+        <p className="muted">Sin chats todavía. Escribe un mensaje o pulsa Nueva conversación.</p>
       )}
 
       <ul className="history-list">

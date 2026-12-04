@@ -46,7 +46,9 @@ export async function apiRequest(token, path, { method = 'GET', body } = {}) {
     }
   }
   if (!res.ok) {
-    throw new Error(data?.error || text || `Error HTTP ${res.status}`);
+    const error = new Error(data?.error || text || `Error HTTP ${res.status}`);
+    error.status = res.status;
+    throw error;
   }
   return data;
 }

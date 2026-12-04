@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { apiRequest, fetchRunArtifact, streamRunEvents } from './apiClient.js';
 import { IconLogo, IconSettings } from './components/Icons.jsx';
-import Sidebar from './components/Sidebar.jsx';
 import ChatsDrawer from './components/ChatsDrawer.jsx';
-import ActiveTeamPanel from './components/ActiveTeamPanel.jsx';
-import ChatWorkspace from './components/ChatWorkspace.jsx';
 import SettingsDrawer from './components/SettingsDrawer.jsx';
-import ProjectModal from './components/ProjectModal.jsx';
+import ChatWorkspace from './components/ChatWorkspace.jsx';
+import AdvancedSection from './components/AdvancedSection.jsx';
+import {
+  buildProjectOptions,
+  pickDefaultAcceptanceScript,
+} from './utils/workflowCopy.js';
 
 const TERMINAL_EVENTS = new Set(['run.completed', 'run.failed', 'run.cancelled']);
 const SESSION_TOKEN_KEY = 'omnipilot.sessionToken';
@@ -16,6 +18,7 @@ const INITIAL_SKILLS = [
   { id: 'orchestrator-driven-development', name: 'ODD · Orchestrator-Driven Development', description: 'Planifica, delega, supervisa, verifica y deja evidencia.', status: 'active' },
   { id: 'clean-code', name: 'Código limpio', description: 'Cambios pequeños, nombres claros y sin complejidad extra.', status: 'active' },
   { id: 'focused-changes', name: 'Cambios enfocados', description: 'Limita las ediciones a los archivos necesarios de la tarea.', status: 'active' },
+  { id: 'ahorro-tokens', name: 'Ahorro de tokens', description: 'Respuestas y contexto mínimos para cambios pequeños.', status: 'suggested' },
   { id: 'controlled-fix', name: 'Corrección controlada', description: 'Un único intento de corrección guiado por el error real.', status: 'installed' },
   { id: 'security-review', name: 'Revisión de seguridad', description: 'Verifica rutas, entradas y ausencia de comandos inseguros.', status: 'suggested' },
   { id: 'reusable-components', name: 'Componentes reutilizables', description: 'Favorece piezas pequeñas con una sola responsabilidad.', status: 'suggested' },
@@ -24,12 +27,20 @@ const INITIAL_SKILLS = [
 export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [chatsOpen, setChatsOpen] = useState(false);
-  const [mobilePanel, setMobilePanel] = useState(null);
   const chatsBtnRef = useRef(null);
   const [token, setToken] = useState('');
   const [mode, setMode] = useState('codex');
   const [composerText, setComposerText] = useState('');
-  const [roles, setRoles] = useState({ plan: 'antigravity', implement: 'codex', review: 'antigravity', fix: 'codex' });
+  const [queue, setQueue] = useState([]);
+  const [queueEditing, setQueueEditing] = useState(false);
+
+  function editQueued(id, text) {
+    setQueue(current => current.map(item => (item.id === id ? { ...item, text } : item)));
+  }
+
+  function cancelQueued(id) {
+    setQueue(current => current.filter(item => item.id !== id));
+  }
   const [skills, setSkills] = useState(INITIAL_SKILLS);
   const [usageLevels, setUsageLevels] = useState({ codex: 'Medio', antigravity: 'Bajo' });
   const [budgets, setBudgets] = useState({ codex: 40000, antigravity: 20000 });
@@ -37,7 +48,12 @@ export default function App() {
   const [sourceType, setSourceType] = useState('template');
   const [projectPath, setProjectPath] = useState('');
   const [inspectedProject, setInspectedProject] = useState(null);
-  const [acceptanceScript, setAcceptanceScript] = useState('');
+  const [localProjects, setLocalProjects] = useState([]);
+  const [workspaceAreas, setWorkspaceAreas] = useState([]);
+  const [browse, setBrowse] = useState({ path: '', parent: null, folders: [] });
+  // Cambia al empezar una tarea nueva: remonta Avanzado y lo deja plegado.
+  const [advancedResetKey, setAdvancedResetKey] = useState(0);
+  const [acceptanceScript, setAcceptanceScript] = useState('build');
   const [dependencyInstallMode, setDependencyInstallMode] = useState('safe');
   const [inspectingProject, setInspectingProject] = useState(false);
   const [projectError, setProjectError] = useState('');
@@ -47,12 +63,13 @@ export default function App() {
   const [messages, setMessages] = useState([]);
   const [pendingAction, setPendingAction] = useState(null);
   const [run, setRun] = useState(null);
+  const runActive = Boolean(run && (run.status === 'running' || run.status === 'pending'));
   const [events, setEvents] = useState([]);
   const [sending, setSending] = useState(false);
-  const [showProjectPicker, setShowProjectPicker] = useState(false);
   const [targetScope, setTargetScope] = useState('');
   const [savedProjectConfig, setSavedProjectConfig] = useState(null);
-  const [chatSettings, setChatSettings] = useState({ chatProvider: 'auto', chatModel: null, chatStyle: 'fast' });
+  const [chatSettings, setChatSettings] = useState({ chatProvider: 'auto', chatModel: null, chatStyle: 'fast', tokenLevel: 'low', modoAhorro: false, roles: { plan: 'auto', review: 'auto', implement: 'auto', fix: 'auto' }, usageLevels: { codex: 'medio', antigravity: 'bajo', claude: 'bajo' } });
+  const roles = chatSettings.roles ?? { plan: 'auto', review: 'auto', implement: 'auto', fix: 'auto' };
   const [availableModels, setAvailableModels] = useState({ antigravity: [] });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -71,7 +88,15 @@ export default function App() {
     if (sourceType === 'local-project' && mode !== 'codex') setMode('codex');
   }, [sourceType, mode]);
 
-  const sourceReady = sourceType === 'template' || Boolean(inspectedProject && acceptanceScript);
+  // Mensajes escritos mientras corre una ejecución: se envían en orden cuando termina.
+  // Si la ejecución se cancela, la cola espera a que el usuario decida.
+  useEffect(() => {
+    if (runActive || sending || busy || queueEditing || queue.length === 0 || !diagnostics) return;
+    if (run?.status === 'cancelled') return;
+    const [next, ...rest] = queue;
+    setQueue(rest);
+    handleSendMessage(next.text);
+  }, [runActive, sending, busy, queue, queueEditing, run?.status, diagnostics]);
 
   async function refreshConversationList(currentToken = token) {
     const data = await apiRequest(currentToken, '/api/conversations');
@@ -80,7 +105,8 @@ export default function App() {
     return list;
   }
 
-  function applyProjectConfig(cfg) {
+  // knownProject: resultado real de la inspección, si lo hay. Sin él no se inventa el dato de Git.
+  function applyProjectConfig(cfg, knownProject = null) {
     if (!cfg) return;
     setSavedProjectConfig(cfg);
     setSourceType(cfg.sourceType);
@@ -89,12 +115,14 @@ export default function App() {
     if (cfg.sourceType === 'local-project') {
       setProjectPath(cfg.projectPath || '');
       setAcceptanceScript(cfg.acceptanceScript || '');
-      setInspectedProject({
-        name: cfg.projectName || cfg.projectPath,
-        projectPath: cfg.projectPath,
-        scripts: cfg.acceptanceScript ? [cfg.acceptanceScript] : [],
-        isGitRepository: true,
-      });
+      setInspectedProject(knownProject?.projectPath === cfg.projectPath
+        ? knownProject
+        : {
+          name: cfg.projectName || cfg.projectPath,
+          projectPath: cfg.projectPath,
+          scripts: cfg.acceptanceScript ? [cfg.acceptanceScript] : [],
+          isGitRepository: false,
+        });
     } else {
       setProjectPath('');
       setAcceptanceScript('');
@@ -115,6 +143,7 @@ export default function App() {
     streamAbortRef.current?.abort();
     const conv = await apiRequest(currentToken, `/api/conversations/${id}`);
     setActiveConvId(conv.id);
+    setQueue([]);
     setDetachedRun(false);
     setMessages(conv.messages ?? []);
     if (conv.projectConfig) applyProjectConfig(conv.projectConfig);
@@ -153,7 +182,8 @@ export default function App() {
         await openConversation(list[0].id, candidate);
       }
     } catch (e) {
-      window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+      // Solo se olvida el token si el servidor lo rechaza; un fallo de red o de arranque no lo borra.
+      if (e.status === 401 || e.status === 403) window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
       setDiagnostics(null);
       if (!silent) {
         setError(
@@ -254,7 +284,7 @@ export default function App() {
       setError('');
       const res = await apiRequest(token, `/api/conversations/${activeConvId}/messages/${encodeURIComponent(messageId)}/retry`, {
         method: 'POST',
-        body: { orchestratorProvider: roles.plan === 'codex' ? 'codex' : 'antigravity' },
+        body: { orchestratorProvider: roles.plan === 'auto' ? undefined : roles.plan },
       });
       setMessages(res.conversation.messages ?? []);
       setPendingAction(res.conversation.pendingAction ?? null);
@@ -268,6 +298,7 @@ export default function App() {
   async function handleNewTask() {
     if (!diagnostics) return;
     try {
+      setAdvancedResetKey(k => k + 1);
       setBusy(true);
       setError('');
       streamAbortRef.current?.abort();
@@ -294,6 +325,11 @@ export default function App() {
   }
 
   async function handleSendMessage(text) {
+    if (runActive) {
+      setQueue(current => [...current, { id: `q-${Date.now()}-${current.length}`, text }]);
+      setComposerText('');
+      return true;
+    }
     try {
       setSending(true);
       setError('');
@@ -321,7 +357,7 @@ export default function App() {
         body: {
           text,
           intent: 'chat',
-          orchestratorProvider: roles.plan === 'codex' ? 'codex' : 'antigravity',
+          orchestratorProvider: roles.plan === 'auto' ? undefined : roles.plan,
           mode: sourceType === 'local-project' ? 'codex' : mode,
           budgets,
         },
@@ -344,33 +380,14 @@ export default function App() {
     }
   }
 
-  async function handleConvertToTask(sourceMessageId) {
-    if (!activeConvId) return;
-    setShowProjectPicker(true);
-    if (sourceType === 'local-project' && (!inspectedProject || !acceptanceScript)) {
-      setError('Elige primero el proyecto y la prueba de aceptación arriba, luego vuelve a pulsar Convertir en tarea.');
-      return;
-    }
+  async function approveRun(targetRun = run) {
+    if (!targetRun || targetRun.status !== 'pending') return;
     try {
       setBusy(true);
       setError('');
-      const saved = await saveProjectConfig(
-        activeConvId,
-        sourceType === 'local-project'
-          ? { sourceType: 'local-project', projectPath: inspectedProject.projectPath, acceptanceScript, targetScope, dependencyInstallMode }
-          : { sourceType: 'template', targetScope },
-      );
-      if (saved) applyProjectConfig(saved);
-      const activeSkillIds = skills.filter(s => s.status === 'active').map(s => s.id);
-      const res = await apiRequest(token, `/api/conversations/${activeConvId}/convert-to-task`, {
-        method: 'POST',
-        body: { sourceMessageId, mode: sourceType === 'local-project' ? 'codex' : mode, budgets, activeSkills: activeSkillIds },
-      });
-      setMessages(res.conversation.messages ?? []);
-      if (res.run) {
-        setRun(res.run);
-        setEvents(res.run.events ?? []);
-      }
+      await apiRequest(token, `/api/runs/${targetRun.id}/approve`, { method: 'POST' });
+      setRun(prev => (prev ? { ...prev, status: 'running' } : { ...targetRun, status: 'running' }));
+      startSse(targetRun.id, detachedRun ? null : activeConvId);
       await refreshConversationList();
     } catch (e) {
       setError(e.message);
@@ -379,14 +396,47 @@ export default function App() {
     }
   }
 
-  async function approveRun() {
-    if (!run || run.status !== 'pending') return;
+  async function handleApproveAndRun(sourceMessageId, editedPlan = null) {
+    if (run && run.status === 'pending') {
+      await approveRun(run);
+      return;
+    }
+    if (!activeConvId || !sourceMessageId) return;
+    if (sourceType === 'local-project' && (!inspectedProject || !acceptanceScript)) {
+      setError('Elige un área de trabajo y una carpeta en Avanzado → Proyecto de trabajo antes de dejar la tarea.');
+      return;
+    }
     try {
       setBusy(true);
       setError('');
-      await apiRequest(token, `/api/runs/${run.id}/approve`, { method: 'POST' });
-      setRun(prev => (prev ? { ...prev, status: 'running' } : prev));
-      startSse(run.id, detachedRun ? null : activeConvId);
+      const saved = await saveProjectConfig(
+        activeConvId,
+        sourceType === 'local-project'
+          ? { sourceType: 'local-project', projectPath: inspectedProject.projectPath, acceptanceScript: acceptanceScript || 'build', targetScope, dependencyInstallMode }
+          : { sourceType: 'template', targetScope },
+      );
+      if (saved) applyProjectConfig(saved);
+      const activeSkillIds = skills.filter(s => s.status === 'active').map(s => s.id);
+      const res = await apiRequest(token, `/api/conversations/${activeConvId}/convert-to-task`, {
+        method: 'POST',
+        body: {
+          sourceMessageId,
+          mode: sourceType === 'local-project' ? 'codex' : mode,
+          budgets,
+          activeSkills: activeSkillIds,
+          ...(editedPlan ? { plan: editedPlan } : {}),
+        },
+      });
+      setMessages(res.conversation.messages ?? []);
+      if (res.run) {
+        setRun(res.run);
+        setEvents(res.run.events ?? []);
+        if (res.run.status === 'pending') {
+          await apiRequest(token, `/api/runs/${res.run.id}/approve`, { method: 'POST' });
+          setRun({ ...res.run, status: 'running' });
+          startSse(res.run.id, activeConvId);
+        }
+      }
       await refreshConversationList();
     } catch (e) {
       setError(e.message);
@@ -399,7 +449,7 @@ export default function App() {
     setSourceType(nextType);
     setProjectPath('');
     setInspectedProject(null);
-    setAcceptanceScript('');
+    setAcceptanceScript('build');
     setProjectError('');
   }
 
@@ -410,36 +460,158 @@ export default function App() {
       || parts.includes('..')
       || !SAFE_PROJECT_PATH.test(nextPath);
     if (unsafe) {
-      setProjectError('Usa solo una carpeta relativa, sin comandos, rutas absolutas ni “..”.');
+      setProjectError('Escribe solo el nombre de la carpeta del proyecto, sin rutas ni “..”.');
       return;
     }
     setProjectPath(nextPath);
     setInspectedProject(null);
-    setAcceptanceScript('');
+    setAcceptanceScript('build');
     setProjectError('');
   }
 
-  async function inspectProject() {
-    if (!projectPath.trim()) return;
+  async function inspectProject(pathOverride) {
+    const targetPath = (typeof pathOverride === 'string' ? pathOverride : projectPath).trim();
+    if (!targetPath) return null;
     try {
       setInspectingProject(true);
       setProjectError('');
       const project = await apiRequest(token, '/api/projects/inspect', {
         method: 'POST',
-        body: { projectPath: projectPath.trim() },
+        body: { projectPath: targetPath },
       });
+      const defaultScript = project.noPackage ? 'sin-prueba-de-aceptacion' : pickDefaultAcceptanceScript(project.scripts);
       setInspectedProject(project);
-      setAcceptanceScript('');
+      setAcceptanceScript(defaultScript);
+      return { project, acceptanceScript: defaultScript };
     } catch (inspectionError) {
       setInspectedProject(null);
-      setAcceptanceScript('');
+      setAcceptanceScript('build');
       const message = inspectionError.message.includes('PROJECTS_ROOT no existe')
         ? 'La carpeta ~/OmniPilotProjects no existe o no está disponible.'
         : inspectionError.message;
       setProjectError(message);
+      return null;
     } finally {
       setInspectingProject(false);
     }
+  }
+
+  async function loadAreas() {
+    const data = await apiRequest(token, '/api/workspace-areas/folders');
+    setWorkspaceAreas(data.folders ?? []);
+  }
+
+  async function browseTo(path) {
+    if (!path) {
+      setBrowse({ path: '', parent: null, folders: [] });
+      return;
+    }
+    try {
+      setProjectError('');
+      setBrowse(await apiRequest(token, `/api/workspace-areas/folders?path=${encodeURIComponent(path)}`));
+    } catch (browseError) {
+      setProjectError(browseError.message);
+    }
+  }
+
+  async function addWorkspaceArea(path) {
+    try {
+      setProjectError('');
+      await apiRequest(token, '/api/workspace-areas', { method: 'POST', body: { path } });
+      await loadAreas();
+      return true;
+    } catch (addError) {
+      setProjectError(addError.message);
+      return false;
+    }
+  }
+
+  async function removeWorkspaceArea(path) {
+    try {
+      setProjectError('');
+      await apiRequest(token, '/api/workspace-areas/remove', { method: 'POST', body: { path } });
+      await loadAreas();
+      setBrowse({ path: '', parent: null, folders: [] });
+    } catch (removeError) {
+      setProjectError(removeError.message);
+    }
+  }
+
+  async function createProject(name, parentPath = '') {
+    try {
+      setInspectingProject(true);
+      setProjectError('');
+      const created = await apiRequest(token, '/api/projects/create', {
+        method: 'POST',
+        body: { name, parentPath },
+      });
+      await handleSelectProjectOption(`local:${created.projectPath}`);
+      await browseTo(parentPath);
+      return true;
+    } catch (createError) {
+      setProjectError(createError.message);
+      return false;
+    } finally {
+      setInspectingProject(false);
+    }
+  }
+
+  async function handleSelectProjectOption(optionId) {
+    if (optionId === 'template') {
+      changeSourceType('template');
+      if (activeConvId) {
+        const saved = await saveProjectConfig(activeConvId, { sourceType: 'template', targetScope });
+        if (saved) applyProjectConfig(saved);
+      }
+      return;
+    }
+    if (optionId.startsWith('local:')) {
+      const nextPath = optionId.slice(6);
+      setSourceType('local-project');
+      setProjectPath(nextPath);
+      const result = await inspectProject(nextPath);
+      if (result && activeConvId) {
+        const saved = await saveProjectConfig(activeConvId, {
+          sourceType: 'local-project',
+          projectPath: result.project.projectPath,
+          acceptanceScript: result.acceptanceScript,
+          targetScope,
+          dependencyInstallMode,
+        });
+        if (saved) applyProjectConfig(saved, result.project);
+      }
+    }
+  }
+
+  async function handleSaveAdvancedProjectConfig() {
+    try {
+      setBusy(true);
+      setError('');
+      let convId = activeConvId;
+      if (!convId && diagnostics) {
+        const created = await apiRequest(token, '/api/conversations', { method: 'POST' });
+        convId = created.id;
+        setActiveConvId(convId);
+      }
+      const cfg = sourceType === 'local-project'
+        ? { sourceType: 'local-project', projectPath: inspectedProject.projectPath, acceptanceScript: acceptanceScript || 'build', targetScope, dependencyInstallMode }
+        : { sourceType: 'template', targetScope };
+      const saved = await saveProjectConfig(convId, cfg);
+      if (saved) applyProjectConfig(saved);
+      await refreshConversationList();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleLoadPatch(runId) {
+    const { blob } = await fetchRunArtifact(token, `/api/runs/${encodeURIComponent(runId)}/patch`, {
+      expectedContentType: 'text/x-diff',
+      fallbackFilename: `omnipilot-changes-${runId}.diff`,
+    });
+    return blob.text();
   }
 
   async function downloadRunArtifact(path, expectedContentType, fallbackFilename) {
@@ -475,12 +647,27 @@ export default function App() {
 
   const lastStarted = [...events].reverse().find(e => e.type === 'step.started');
   const activeAgent = run?.status === 'running' ? (lastStarted?.agent ?? '') : '';
+  const projectOptions = buildProjectOptions({ conversations, savedProjectConfig, inspectedProject, localProjects });
+  const selectedProjectId = sourceType === 'local-project' && (inspectedProject?.projectPath || projectPath)
+    ? `local:${inspectedProject?.projectPath || projectPath}`
+    : 'template';
+  useEffect(() => {
+    if (!token) return;
+    loadAreas().catch(() => setWorkspaceAreas([]));
+  }, [token]);
 
   useEffect(() => {
-    const locked = chatsOpen || settingsOpen || showProjectPicker;
+    if (!token) return;
+    apiRequest(token, '/api/projects')
+      .then(data => setLocalProjects(data.projects ?? []))
+      .catch(() => setLocalProjects([]));
+  }, [token]);
+
+  useEffect(() => {
+    const locked = chatsOpen || settingsOpen;
     document.body.style.overflow = locked ? 'hidden' : '';
     return () => { document.body.style.overflow = ''; };
-  }, [chatsOpen, settingsOpen, showProjectPicker]);
+  }, [chatsOpen, settingsOpen]);
 
   return (
     <div className="app-shell">
@@ -490,7 +677,7 @@ export default function App() {
           <strong>OmniPilot <span>Lite</span></strong>
         </div>
         <div className="topbar-right">
-          {diagnostics && <span className="status-pill">Conectado localmente</span>}
+          {diagnostics && <span className="status-pill">Conectado</span>}
           <button
             ref={chatsBtnRef}
             type="button"
@@ -498,35 +685,27 @@ export default function App() {
             onClick={() => setChatsOpen(v => !v)}
             aria-expanded={chatsOpen}
             aria-controls="chats-drawer"
-            aria-label="Mostrar u ocultar historial de chats"
+            aria-label="Mostrar u ocultar historial de tareas"
           >
-            Chats
-          </button>
-          <button
-            type="button"
-            className="secondary sm mobile-only"
-            onClick={() => setMobilePanel(p => (p === 'right' ? null : 'right'))}
-            aria-expanded={mobilePanel === 'right'}
-            aria-label="Mostrar u ocultar equipo activo"
-          >
-            Equipo
+            Historial
           </button>
           <button
             type="button"
             className="secondary sm"
             onClick={() => setSettingsOpen(true)}
-            aria-label="Abrir ajustes"
+            aria-label="Abrir conexión"
           >
-            <IconSettings /> Ajustes
+            <IconSettings /> Conexión
           </button>
         </div>
       </header>
 
-      <div className={`shell-grid${mobilePanel ? ` show-${mobilePanel}` : ''}`}>
+      <main className="workflow-main">
         <ChatWorkspace
           connected={Boolean(diagnostics)}
           diagnostics={diagnostics}
           mode={mode}
+          chatSettings={chatSettings}
           composerText={composerText}
           setComposerText={setComposerText}
           messages={messages}
@@ -535,20 +714,48 @@ export default function App() {
           events={events}
           skills={skills}
           onSendMessage={handleSendMessage}
-          onConvertToTask={handleConvertToTask}
+          queue={queue}
+          onEditQueued={editQueued}
+          onCancelQueued={cancelQueued}
+          onQueueEditingChange={setQueueEditing}
+          onConvertToTask={handleApproveAndRun}
           onResolvePendingAction={handleResolvePendingAction}
           onRetryMessage={handleRetryMessage}
           onApprove={approveRun}
           onCancel={cancelActiveRun}
           onNewTask={handleNewTask}
-          onDownloadEvidence={runId => downloadRunArtifact(`/api/runs/${encodeURIComponent(runId)}/evidence`, 'application/json', `omnipilot-evidence-${runId}.json`)}
+          onLoadPatch={handleLoadPatch}
           onDownloadPatch={runId => downloadRunArtifact(`/api/runs/${encodeURIComponent(runId)}/patch`, 'text/x-diff', `omnipilot-changes-${runId}.diff`)}
+          onDownloadEvidence={runId => downloadRunArtifact(`/api/runs/${encodeURIComponent(runId)}/evidence`, 'application/json', `omnipilot-evidence-${runId}.json`)}
           onOpenSettings={() => setSettingsOpen(true)}
-          showProjectPicker={showProjectPicker}
-          onToggleProjectPicker={() => setShowProjectPicker(v => !v)}
+          onFocusProject={() => document.getElementById('workflow-project')?.focus()}
+          projectConfig={{
+            project: inspectedProject,
+            savedConfig: savedProjectConfig,
+            ready: sourceType === 'template' || Boolean(inspectedProject && acceptanceScript),
+          }}
+          projects={projectOptions}
+          selectedProjectId={selectedProjectId}
+          onProjectChange={handleSelectProjectOption}
           sending={sending}
           busy={busy}
           error={error}
+        />
+
+        <AdvancedSection
+          key={advancedResetKey}
+          diagnostics={diagnostics}
+          run={run}
+          events={events}
+          activeAgent={activeAgent}
+          chatSettings={chatSettings}
+          savedProjectConfig={savedProjectConfig}
+          roles={roles}
+          budgets={budgets}
+          setBudgets={setBudgets}
+          mode={mode}
+          setMode={setMode}
+          onUpdateChatSettings={handleUpdateChatSettings}
           projectConfig={{
             sourceType,
             onSourceTypeChange: changeSourceType,
@@ -557,26 +764,25 @@ export default function App() {
             project: inspectedProject,
             acceptanceScript,
             onAcceptanceScriptChange: setAcceptanceScript,
-            onInspect: inspectProject,
+            onInspect: () => inspectProject(),
+            onCreateProject: createProject,
+            areas: workspaceAreas,
+            browse,
+            onBrowse: browseTo,
+            onAddArea: addWorkspaceArea,
+            onRemoveArea: removeWorkspaceArea,
+            onSelectFolder: path => handleSelectProjectOption(`local:${path}`),
             inspecting: inspectingProject,
             error: projectError,
-            ready: sourceReady,
-            savedConfig: savedProjectConfig,
           }}
+          targetScope={targetScope}
+          setTargetScope={setTargetScope}
+          dependencyInstallMode={dependencyInstallMode}
+          setDependencyInstallMode={setDependencyInstallMode}
+          onSaveProjectConfig={handleSaveAdvancedProjectConfig}
+          busy={busy}
         />
-
-        <Sidebar title="Equipo activo" side="right">
-          <ActiveTeamPanel
-            diagnostics={diagnostics}
-            runUsage={run?.usage}
-            activeAgent={activeAgent}
-            chatSettings={chatSettings}
-            savedProjectConfig={savedProjectConfig}
-            isRunning={run?.status === 'running'}
-            onOpenProjectPicker={() => setShowProjectPicker(true)}
-          />
-        </Sidebar>
-      </div>
+      </main>
 
       <ChatsDrawer
         open={chatsOpen}
@@ -602,7 +808,6 @@ export default function App() {
         onCheckConnection={() => checkConnection()}
         onDisconnect={handleDisconnect}
         roles={roles}
-        setRoles={setRoles}
         skills={skills}
         setSkills={setSkills}
         usageLevels={usageLevels}
@@ -614,42 +819,6 @@ export default function App() {
         onUpdateChatSettings={handleUpdateChatSettings}
         busy={busy}
         error={error}
-      />
-      <ProjectModal
-        open={showProjectPicker}
-        onClose={() => setShowProjectPicker(false)}
-        onConfirm={async () => {
-          let convId = activeConvId;
-          if (!convId && diagnostics) {
-            const created = await apiRequest(token, '/api/conversations', { method: 'POST' });
-            convId = created.id;
-            setActiveConvId(convId);
-          }
-          const cfg = sourceType === 'local-project'
-            ? { sourceType: 'local-project', projectPath: inspectedProject.projectPath, acceptanceScript, targetScope, dependencyInstallMode }
-            : { sourceType: 'template', targetScope };
-          const saved = await saveProjectConfig(convId, cfg);
-          if (saved) applyProjectConfig(saved);
-          setShowProjectPicker(false);
-        }}
-        projectConfig={{
-          sourceType,
-          onSourceTypeChange: changeSourceType,
-          projectPath,
-          onProjectPathChange: changeProjectPath,
-          project: inspectedProject,
-          acceptanceScript,
-          onAcceptanceScriptChange: setAcceptanceScript,
-          onInspect: inspectProject,
-          inspecting: inspectingProject,
-          error: projectError,
-          savedConfig: savedProjectConfig,
-        }}
-        targetScope={targetScope}
-        setTargetScope={setTargetScope}
-        dependencyInstallMode={dependencyInstallMode}
-        setDependencyInstallMode={setDependencyInstallMode}
-        disabled={!diagnostics || busy}
       />
     </div>
   );

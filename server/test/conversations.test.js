@@ -30,7 +30,8 @@ async function startServer(options = {}) {
 afterEach(async () => {
   for (const s of servers) await new Promise(r => s.close(r));
   servers = [];
-  for (const d of tempDirs) await rm(d, { recursive: true, force: true });
+  // Reintenta si una escritura asíncrona de la app todavía llena la carpeta (ENOTEMPTY intermitente).
+  for (const d of tempDirs) await rm(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   tempDirs = [];
 });
 
@@ -162,7 +163,9 @@ describe('Sprint 4 — Conversaciones locales y clasificación determinista', ()
     }
     expect(codexCalled).toBe(true);
     let finalRun;
-    for (let i = 0; i < 60; i += 1) {
+    // Espera por condición con plazo de 20 s (no un número fijo de vueltas, que falla bajo carga).
+    const deadline = Date.now() + 20000;
+    while (Date.now() < deadline) {
       finalRun = await (await fetch(`${baseUrl}/api/runs/${body.run.id}`, {
         headers: { 'X-Omni-Token': token },
       })).json();

@@ -43,6 +43,13 @@ export default function ProjectModal({
             acceptanceScript={projectConfig.acceptanceScript}
             onAcceptanceScriptChange={projectConfig.onAcceptanceScriptChange}
             onInspect={projectConfig.onInspect}
+            onCreateProject={projectConfig.onCreateProject}
+            areas={projectConfig.areas}
+            browse={projectConfig.browse}
+            onBrowse={projectConfig.onBrowse}
+            onAddArea={projectConfig.onAddArea}
+            onRemoveArea={projectConfig.onRemoveArea}
+            onSelectFolder={projectConfig.onSelectFolder}
             inspecting={projectConfig.inspecting}
             disabled={disabled}
             error={projectConfig.error}

@@ -1,9 +1,14 @@
-import { isBudgetExceeded } from '../metrics/usageTracker.js';
 
 export const AGENT_REGISTRY = Object.freeze({
   codex: Object.freeze({
     id: 'codex',
     provider: 'Codex',
+    capabilities: Object.freeze(['code-write', 'code-read', 'fix', 'plan', 'review']),
+    allowedPermissions: Object.freeze(['workspace-write', 'read-only']),
+  }),
+  'codex-2': Object.freeze({
+    id: 'codex-2',
+    provider: 'Codex (cuenta 2)',
     capabilities: Object.freeze(['code-write', 'code-read', 'fix']),
     allowedPermissions: Object.freeze(['workspace-write', 'read-only']),
   }),
@@ -12,6 +17,12 @@ export const AGENT_REGISTRY = Object.freeze({
     provider: 'Antigravity',
     capabilities: Object.freeze(['plan', 'review', 'chat', 'code-write', 'fix']),
     allowedPermissions: Object.freeze(['read-only', 'accept-edits']),
+  }),
+  claude: Object.freeze({
+    id: 'claude',
+    provider: 'Claude',
+    capabilities: Object.freeze(['plan', 'review', 'chat', 'code-write', 'fix']),
+    allowedPermissions: Object.freeze(['read-only', 'workspace-write']),
   }),
   'local-verifier': Object.freeze({
     id: 'local-verifier',
@@ -34,7 +45,6 @@ export function canAgentRun(agentId, requiredCapability, permission, registry = 
 function isProviderUsable(agentId, availability, usage) {
   if (agentId === 'local-verifier') return true;
   if (availability[agentId] === false) return false;
-  if (usage && isBudgetExceeded(usage, agentId)) return false;
   return true;
 }
 

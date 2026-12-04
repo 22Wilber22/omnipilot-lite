@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import { IconSend } from './Icons.jsx';
 
-export default function ChatComposer({ value, onChange, onSend, disabled, sending }) {
+export default function ChatComposer({ value, onChange, onSend, disabled, sending, queueing = false }) {
   const inputRef = useRef(null);
 
   async function triggerSend() {
@@ -47,7 +47,7 @@ export default function ChatComposer({ value, onChange, onSend, disabled, sendin
           disabled={disabled || sending || !value.trim()}
           aria-label="Enviar mensaje"
         >
-          <IconSend /> {sending ? 'Enviando...' : 'Enviar'}
+          <IconSend /> {sending ? 'Enviando...' : (queueing ? 'Poner en cola' : 'Enviar')}
         </button>
       </div>
     </form>

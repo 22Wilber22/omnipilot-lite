@@ -65,6 +65,7 @@ describe('Sprint 3A — API local y SSE (conectores falsos)', () => {
       projectPath: 'allowed-project',
       scripts: ['test'],
       isGitRepository: true,
+      noPackage: false,
     });
 
     const created = await fetch(`${baseUrl}/api/runs`, {

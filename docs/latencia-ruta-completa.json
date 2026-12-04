@@ -1,0 +1,313 @@
+{
+  "measuredAt": "2026-11-28T14:44:17.437Z",
+  "baseUrl": "http://127.0.0.1:4317",
+  "conversationId": "faaeef88-cd2d-4047-9d1b-a6cb215443be",
+  "tokenLevel": "low",
+  "timeoutMs": 30000,
+  "sseForChat": false,
+  "note": "POST /api/conversations/:id/messages responde por HTTP JSON síncrono (no abre canal SSE; SSE solo aplica a GET /api/runs/:id/stream).",
+  "providers": {
+    "auto": {
+      "summary": {
+        "totalSent": 10,
+        "okCount": 10,
+        "errorCount": 0,
+        "timeoutCount": 0,
+        "medianMs": 11471.5,
+        "p90Ms": 13524.1,
+        "minMs": 8938.2,
+        "maxMs": 14982.4
+      },
+      "samples": [
+        {
+          "index": 1,
+          "text": "Hola",
+          "startedAt": "2026-11-28T14:44:17.448Z",
+          "endedAt": "2026-11-28T14:44:26.611Z",
+          "durationMs": 9163.1,
+          "httpStatus": 201,
+          "ok": true,
+          "timeout": false,
+          "replyType": "chat",
+          "errorCause": null,
+          "runCreated": false
+        },
+        {
+          "index": 2,
+          "text": "¿Qué puedes hacer?",
+          "startedAt": "2026-11-28T14:44:26.611Z",
+          "endedAt": "2026-11-28T14:44:41.594Z",
+          "durationMs": 14982.4,
+          "httpStatus": 201,
+          "ok": true,
+          "timeout": false,
+          "replyType": "chat",
+          "errorCause": null,
+          "runCreated": false
+        },
+        {
+          "index": 3,
+          "text": "¿Cómo funciona el flujo de aprobación?",
+          "startedAt": "2026-11-28T14:44:41.594Z",
+          "endedAt": "2026-11-28T14:44:53.066Z",
+          "durationMs": 11471.5,
+          "httpStatus": 201,
+          "ok": true,
+          "timeout": false,
+          "replyType": "chat",
+          "errorCause": null,
+          "runCreated": false
+        },
+        {
+          "index": 4,
+          "text": "¿Qué agentes están disponibles?",
+          "startedAt": "2026-11-28T14:44:53.066Z",
+          "endedAt": "2026-11-28T14:45:06.590Z",
+          "durationMs": 13524.1,
+          "httpStatus": 201,
+          "ok": true,
+          "timeout": false,
+          "replyType": "chat",
+          "errorCause": null,
+          "runCreated": false
+        },
+        {
+          "index": 5,
+          "text": "Explícame en una frase qué es OmniPilot Lite.",
+          "startedAt": "2026-11-28T14:45:06.590Z",
+          "endedAt": "2026-11-28T14:45:15.577Z",
+          "durationMs": 8986,
+          "httpStatus": 201,
+          "ok": true,
+          "timeout": false,
+          "replyType": "chat",
+          "errorCause": null,
+          "runCreated": false
+        },
+        {
+          "index": 6,
+          "text": "¿Modificas archivos sin mi permiso?",
+          "startedAt": "2026-11-28T14:45:15.577Z",
+          "endedAt": "2026-11-28T14:45:27.534Z",
+          "durationMs": 11957.4,
+          "httpStatus": 201,
+          "ok": true,
+          "timeout": false,
+          "replyType": "chat",
+          "errorCause": null,
+          "runCreated": false
+        },
+        {
+          "index": 7,
+          "text": "¿Para qué sirve el verificador local?",
+          "startedAt": "2026-11-28T14:45:27.534Z",
+          "endedAt": "2026-11-28T14:45:37.497Z",
+          "durationMs": 9962,
+          "httpStatus": 201,
+          "ok": true,
+          "timeout": false,
+          "replyType": "chat",
+          "errorCause": null,
+          "runCreated": false
+        },
+        {
+          "index": 8,
+          "text": "¿Qué diferencia hay entre nivel bajo y alto?",
+          "startedAt": "2026-11-28T14:45:37.497Z",
+          "endedAt": "2026-11-28T14:45:50.130Z",
+          "durationMs": 12633.2,
+          "httpStatus": 201,
+          "ok": true,
+          "timeout": false,
+          "replyType": "chat",
+          "errorCause": null,
+          "runCreated": false
+        },
+        {
+          "index": 9,
+          "text": "¿Qué hace el botón Convertir en tarea?",
+          "startedAt": "2026-11-28T14:45:50.130Z",
+          "endedAt": "2026-11-28T14:46:02.038Z",
+          "durationMs": 11907.5,
+          "httpStatus": 201,
+          "ok": true,
+          "timeout": false,
+          "replyType": "chat",
+          "errorCause": null,
+          "runCreated": false
+        },
+        {
+          "index": 10,
+          "text": "Gracias, todo claro.",
+          "startedAt": "2026-11-28T14:46:02.038Z",
+          "endedAt": "2026-11-28T14:46:10.977Z",
+          "durationMs": 8938.2,
+          "httpStatus": 201,
+          "ok": true,
+          "timeout": false,
+          "replyType": "chat",
+          "errorCause": null,
+          "runCreated": false
+        }
+      ]
+    },
+    "antigravity": {
+      "summary": {
+        "totalSent": 5,
+        "okCount": 5,
+        "errorCount": 0,
+        "timeoutCount": 0,
+        "medianMs": 10802.7,
+        "p90Ms": 13282.9,
+        "minMs": 9486.6,
+        "maxMs": 13282.9
+      },
+      "samples": [
+        {
+          "index": 1,
+          "text": "Hola",
+          "startedAt": "2026-11-28T14:46:10.984Z",
+          "endedAt": "2026-11-28T14:46:21.787Z",
+          "durationMs": 10802.7,
+          "httpStatus": 201,
+          "ok": true,
+          "timeout": false,
+          "replyType": "chat",
+          "errorCause": null,
+          "runCreated": false
+        },
+        {
+          "index": 2,
+          "text": "¿Qué puedes hacer?",
+          "startedAt": "2026-11-28T14:46:21.787Z",
+          "endedAt": "2026-11-28T14:46:32.822Z",
+          "durationMs": 11034.5,
+          "httpStatus": 201,
+          "ok": true,
+          "timeout": false,
+          "replyType": "chat",
+          "errorCause": null,
+          "runCreated": false
+        },
+        {
+          "index": 3,
+          "text": "¿Cómo funciona el flujo de aprobación?",
+          "startedAt": "2026-11-28T14:46:32.822Z",
+          "endedAt": "2026-11-28T14:46:46.105Z",
+          "durationMs": 13282.9,
+          "httpStatus": 201,
+          "ok": true,
+          "timeout": false,
+          "replyType": "chat",
+          "errorCause": null,
+          "runCreated": false
+        },
+        {
+          "index": 4,
+          "text": "¿Qué agentes están disponibles?",
+          "startedAt": "2026-11-28T14:46:46.106Z",
+          "endedAt": "2026-11-28T14:46:56.514Z",
+          "durationMs": 10408.7,
+          "httpStatus": 201,
+          "ok": true,
+          "timeout": false,
+          "replyType": "chat",
+          "errorCause": null,
+          "runCreated": false
+        },
+        {
+          "index": 5,
+          "text": "Explícame en una frase qué es OmniPilot Lite.",
+          "startedAt": "2026-11-28T14:46:56.514Z",
+          "endedAt": "2026-11-28T14:47:06.001Z",
+          "durationMs": 9486.6,
+          "httpStatus": 201,
+          "ok": true,
+          "timeout": false,
+          "replyType": "chat",
+          "errorCause": null,
+          "runCreated": false
+        }
+      ]
+    },
+    "claude": {
+      "summary": {
+        "totalSent": 5,
+        "okCount": 5,
+        "errorCount": 0,
+        "timeoutCount": 0,
+        "medianMs": 6006.9,
+        "p90Ms": 7470.9,
+        "minMs": 4965.3,
+        "maxMs": 7470.9
+      },
+      "samples": [
+        {
+          "index": 1,
+          "text": "Hola",
+          "startedAt": "2026-11-28T14:47:06.005Z",
+          "endedAt": "2026-11-28T14:47:10.971Z",
+          "durationMs": 4965.3,
+          "httpStatus": 201,
+          "ok": true,
+          "timeout": false,
+          "replyType": "chat",
+          "errorCause": null,
+          "runCreated": false
+        },
+        {
+          "index": 2,
+          "text": "¿Qué puedes hacer?",
+          "startedAt": "2026-11-28T14:47:10.971Z",
+          "endedAt": "2026-11-28T14:47:18.442Z",
+          "durationMs": 7470.9,
+          "httpStatus": 201,
+          "ok": true,
+          "timeout": false,
+          "replyType": "chat",
+          "errorCause": null,
+          "runCreated": false
+        },
+        {
+          "index": 3,
+          "text": "¿Cómo funciona el flujo de aprobación?",
+          "startedAt": "2026-11-28T14:47:18.442Z",
+          "endedAt": "2026-11-28T14:47:24.483Z",
+          "durationMs": 6040.9,
+          "httpStatus": 201,
+          "ok": true,
+          "timeout": false,
+          "replyType": "chat",
+          "errorCause": null,
+          "runCreated": false
+        },
+        {
+          "index": 4,
+          "text": "¿Qué agentes están disponibles?",
+          "startedAt": "2026-11-28T14:47:24.483Z",
+          "endedAt": "2026-11-28T14:47:30.490Z",
+          "durationMs": 6006.9,
+          "httpStatus": 201,
+          "ok": true,
+          "timeout": false,
+          "replyType": "chat",
+          "errorCause": null,
+          "runCreated": false
+        },
+        {
+          "index": 5,
+          "text": "Explícame en una frase qué es OmniPilot Lite.",
+          "startedAt": "2026-11-28T14:47:30.490Z",
+          "endedAt": "2026-11-28T14:47:36.467Z",
+          "durationMs": 5977.1,
+          "httpStatus": 201,
+          "ok": true,
+          "timeout": false,
+          "replyType": "chat",
+          "errorCause": null,
+          "runCreated": false
+        }
+      ]
+    }
+  }
+}

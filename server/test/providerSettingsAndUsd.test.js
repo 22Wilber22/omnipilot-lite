@@ -135,7 +135,7 @@ describe('Tarea 3 (segura) — settingsStore estricto, snapshot por run y tope U
     expect(run.events.some(e => e.type === 'step.failed' && e.reason === 'provider_disabled')).toBe(true);
   });
 
-  it('corta con budget_usd_exceeded con enforceBudget y tarifa > 0; con tarifa 0 marca costUsdPartial y no corta', async () => {
+  it('avisa con budget.warning al superar USD con tarifa > 0 sin cortar; con tarifa 0 marca costUsdPartial', async () => {
     const root1 = await makeTempDir();
     let reviewCalled = false;
     const fakeCodex = {
@@ -165,11 +165,11 @@ describe('Tarea 3 (segura) — settingsStore estricto, snapshot por run y tope U
         runBudgetUsd: 0.05,
       },
     });
-    expect(reviewCalled).toBe(false);
-    expect(run1.status).toBe('failed');
+    expect(reviewCalled).toBe(true);
     expect(run1.usage.costUsd).toBe(0.1);
     expect(run1.usage.costUsdPartial).toBe(false);
-    expect(run1.events.some(e => e.type === 'step.failed' && e.reason === 'budget_usd_exceeded')).toBe(true);
+    expect(run1.events.some(e => e.type === 'step.failed' && e.reason === 'budget_usd_exceeded')).toBe(false);
+    expect(run1.events.some(e => e.type === 'budget.warning' && e.reason === 'budget_usd_warning')).toBe(true);
 
     // Tarifa 0 -> costUsdPartial: true y sin corte
     const root2 = await makeTempDir();

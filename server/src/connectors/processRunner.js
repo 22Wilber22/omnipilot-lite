@@ -19,11 +19,12 @@ function terminateProcessTree(child) {
 }
 
 // Does not invoke a shell. Windows .cmd launchers require an explicit supported adapter.
-export async function runProcess({ command, args = [], cwd, timeoutMs = 30000, signal, maxOutput = 200000 }) {
+export async function runProcess({ command, args = [], cwd, env, timeoutMs = 30000, signal, maxOutput = 200000 }) {
   if (!command || !Array.isArray(args) || args.some(x => typeof x !== 'string')) throw new Error('Invalid process arguments');
   const started = Date.now();
   let timedOut = false, cancelled = false, stopping = false, truncated = false, stdout = '', stderr = '';
-  const child = spawn(command, args, { cwd, shell: false, stdio: ['ignore', 'pipe', 'pipe'], detached: platform() !== 'win32', windowsHide: true });
+  const spawnEnv = env && typeof env === 'object' ? { ...process.env, ...env } : process.env;
+  const child = spawn(command, args, { cwd, env: spawnEnv, shell: false, stdio: ['ignore', 'pipe', 'pipe'], detached: platform() !== 'win32', windowsHide: true });
   const stop = reason => {
     if (stopping) return;
     stopping = true;

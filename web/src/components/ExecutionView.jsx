@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { QUALITY_RULES } from './TaskView.jsx';
+import { getAcceptanceLabel, getRunStatusLabel } from '../utils/runStatus.js';
 
 const PHASES = [
   { key: 'plan', label: 'Planificar' },
@@ -54,6 +55,8 @@ export default function ExecutionView({ run, events, quality, onCancel, onNewTas
   const lastStarted = [...events].reverse().find(e => e.type === 'step.started');
   const activeStep = isRunning ? (lastStarted?.step ?? 'implement') : '';
   const fallbackEvent = events.find(e => e.type === 'log' && e.fallback);
+  // El aviso más reciente, para que un 100% no quede oculto por uno anterior.
+  const budgetEvent = [...events].reverse().find(e => e.type === 'budget.warning');
 
   const modifiedFiles = [...new Set([
     ...events.filter(e => e.type === 'files.changed').flatMap(e => e.files ?? []),
@@ -64,10 +67,11 @@ export default function ExecutionView({ run, events, quality, onCancel, onNewTas
   const activeQuality = QUALITY_RULES.filter(r => quality[r.id]).map(r => r.label);
   const lastVerifier = [...(run.memory?.steps ?? [])].reverse().find(s => s.agent === 'local-verifier');
 
-  const bannerText = run.status === 'completed'
-    ? 'Pruebas aprobadas'
-    : (run.status === 'cancelled' ? 'Ejecución cancelada' : 'Pruebas fallidas');
-  const bannerClass = run.status === 'completed' ? 'banner ok' : (run.status === 'cancelled' ? 'banner wait' : 'banner fail');
+  const bannerText = getRunStatusLabel(run, events);
+  const bannerClass = run.status === 'completed'
+    ? 'banner ok'
+    : (['pending', 'running', 'cancelled'].includes(run.status) ? 'banner wait' : 'banner fail');
+  const acceptanceLabel = getAcceptanceLabel(run);
 
   const evidencePayload = {
     objetivo: run.goal,
@@ -75,7 +79,7 @@ export default function ExecutionView({ run, events, quality, onCancel, onNewTas
     perfilDeCalidad: activeQuality,
     agentesUsados: agentsUsed,
     archivosModificados: modifiedFiles,
-    pruebaDeAceptacion: run.memory?.acceptance || 'node --test password.test.js',
+    pruebaDeAceptacion: acceptanceLabel,
     duracion: formatDuration(run.startedAt, run.completedAt),
     reintentos: retries,
     estadoFinal: bannerText,
@@ -119,6 +123,12 @@ export default function ExecutionView({ run, events, quality, onCancel, onNewTas
         <button type="button" className="danger" onClick={onCancel} disabled={busy}>
           Cancelar ejecución
         </button>
+      )}
+
+      {budgetEvent && (
+        <div className="banner wait" role="status">
+          <strong>Aviso de presupuesto:</strong> {budgetEvent.message}
+        </div>
       )}
 
       {isTerminal && (
