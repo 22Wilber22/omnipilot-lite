@@ -2,8 +2,8 @@
 # Corrida programada del bucle de auto-mejora (cron local).
 # Solo escribe reportes: nunca hace commit, push ni merge.
 set -u
-export PATH="/usr/local/bin:/Users/usuario/.local/bin:/usr/bin:/bin"
-REPO="/Users/usuario/Downloads/omnipilot-lite"
+export PATH="/usr/local/bin:$HOME/.local/bin:/usr/bin:/bin"
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
 LOG="$REPO/reports/self-improve/cron.log"
 TASKS="$REPO/docs/self-improve/tareas-multiarchivo.json"
 API="${OMNI_API_URL:-http://127.0.0.1:4317}"
