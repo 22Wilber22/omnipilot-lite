@@ -2,6 +2,16 @@
 
 Orquestador **local-first** con flujo **ODD (Orchestrator-Driven Development)** para conversar, planificar, delegar cambios en una copia temporal y verificar con pruebas locales preaprobadas antes de exportar evidencia y parche Git.
 
+## Capturas / Screenshots
+
+Interfaz principal:
+
+![Interfaz principal de OmniPilot Lite](docs/app.png)
+
+Panel de Ajustes:
+
+![Panel de Ajustes de OmniPilot Lite](docs/settings.png)
+
 ## Requisitos
 
 - Node.js 20+
@@ -9,17 +19,31 @@ Orquestador **local-first** con flujo **ODD (Orchestrator-Driven Development)** 
 
 ## Inicio rápido
 
+1. Clona el repositorio e instala dependencias:
+
 ```bash
+git clone https://github.com/22Wilber22/omnipilot-lite.git
+cd omnipilot-lite
 npm install
-npm test
-npm run build
+```
+
+2. Levanta backend y frontend:
+
+```bash
 npm run dev
 ```
 
-1. Abre `http://127.0.0.1:5173`.
-2. Copia el **TOKEN LOCAL** que imprime el backend (`http://127.0.0.1:4317`) en **Ajustes → Conexión local**.
-3. Conversa normalmente con el orquestador (solo lectura).
-4. Cuando quieras pasar a código, elige un proyecto en **Elegir proyecto** (confinado a `PROJECTS_ROOT`, por defecto `~/OmniPilotProjects`), pulsa **Convertir en tarea** y luego **Aprobar y ejecutar**.
+3. Abre `http://127.0.0.1:5173`.
+4. Copia el **TOKEN LOCAL** que imprime el backend (`http://127.0.0.1:4317`) en **Ajustes → Conexión local**.
+5. Conversa normalmente con el orquestador (solo lectura).
+6. Cuando quieras pasar a código, elige un proyecto en **Elegir proyecto** (confinado a `PROJECTS_ROOT`, por defecto `~/OmniPilotProjects`), pulsa **Convertir en tarea** y luego **Aprobar y ejecutar**.
+
+Para validar el proyecto antes de usarlo:
+
+```bash
+npm test
+npm run build
+```
 
 ## Flujo ODD y seguridad
 
@@ -41,3 +65,7 @@ npm run dev
 - Los sandboxes locales de CLI y `workspaces/` no equivalen a un contenedor/VM del sistema operativo.
 - La exportación completa del workspace está desactivada por diseño (solo se exportan evidencia JSON y parche `.diff`).
 - La barra de consumo muestra **Uso observado** en la ejecución actual, no la cuota restante real de la cuenta del proveedor.
+
+## Licencia
+
+Este proyecto se publica bajo la licencia [MIT](LICENSE). Copyright (c) 2026 Wilber Grande.
